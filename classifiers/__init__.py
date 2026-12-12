@@ -29,13 +29,15 @@ def create_classifier(provider: str, options: dict[str, Any] | None = None) -> O
     return factory(**(options or {}))
 
 
-def _register_builtins() -> None:
+def _create_typesafe_jev(**options: Any) -> OneShotClassifier:
+    # Keep provider-specific SDK imports lazy so disabled adapters add no runtime
+    # coupling to the scanner. A new provider follows this same factory pattern.
     from classifiers.typesafe_jev import TypeSafeJevClassifier
 
-    register_classifier("typesafe_jev", TypeSafeJevClassifier)
+    return TypeSafeJevClassifier(**options)
 
 
-_register_builtins()
+register_classifier("typesafe_jev", _create_typesafe_jev)
 
 __all__ = [
     "ClassificationResult",
