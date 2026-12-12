@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Discover GitHub issues and apply CrumbRadar's deterministic noise filters."""
-
 from __future__ import annotations
 
 import argparse
@@ -26,13 +25,15 @@ ISSUE_FIELDS = """
   comments { totalCount }
   assignees(first: 100) { nodes { login } pageInfo { hasNextPage } }
   labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
+  closedByPullRequestsReferences(first: 100) {
+    nodes { number url state mergedAt }
+    pageInfo { hasNextPage }
+  }
   timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
     nodes {
       ... on CrossReferencedEvent {
         willCloseTarget
-        source {
-          ... on PullRequest { number url state mergedAt }
-        }
+        source { ... on PullRequest { number url state mergedAt } }
       }
     }
     pageInfo { hasNextPage }
@@ -42,18 +43,15 @@ ISSUE_FIELDS = """
 ISSUES_QUERY = f"""
 query($owner: String!, $name: String!, $cursor: String, $since: DateTime) {{
   repository(owner: $owner, name: $name) {{
-    issues(
-      first: {PAGE_SIZE}, after: $cursor, states: OPEN,
+    issues(first: {PAGE_SIZE}, after: $cursor, states: OPEN,
       orderBy: {{field: UPDATED_AT, direction: DESC}},
-      filterBy: {{since: $since}}
-    ) {{
+      filterBy: {{since: $since}}) {{
       nodes {{ {ISSUE_FIELDS} }}
       pageInfo {{ hasNextPage endCursor }}
     }}
   }}
 }}
 """
-
 ISSUE_BY_NUMBER_QUERY = f"""
 query($owner: String!, $name: String!, $number: Int!) {{
   repository(owner: $owner, name: $name) {{
@@ -68,29 +66,23 @@ class GitHubAPIError(RuntimeError):
 
 
 def graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-    payload = json.dumps({"query": query, "variables": variables}).encode()
     request = urllib.request.Request(
-        GRAPHQL_URL, data=payload,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "crumb-radar",
-        },
+        GRAPHQL_URL,
+        data=json.dumps({"query": query, "variables": variables}).encode(),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                 "Accept": "application/vnd.github+json", "User-Agent": "crumb-radar"},
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             result = json.loads(response.read())
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise GitHubAPIError(f"GitHub HTTP {exc.code}: {detail}") from exc
+        raise GitHubAPIError(
+            f"GitHub HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}"
+        ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise GitHubAPIError(f"GitHub request failed: {exc}") from exc
-
-    if result.get("errors"):
-        raise GitHubAPIError(f"GitHub GraphQL errors: {result['errors']}")
-    if not result.get("data"):
-        raise GitHubAPIError("GitHub GraphQL returned no data")
+    if result.get("errors") or not result.get("data"):
+        raise GitHubAPIError(f"GitHub GraphQL error: {result.get('errors', 'no data')}")
     return result["data"]
 
 
@@ -101,10 +93,9 @@ def load_config(path: Path) -> list[str]:
     repositories = config.get("repositories")
     if not isinstance(repositories, list):
         raise ValueError("config/repos.yaml must contain a 'repositories' list")
-    if not repositories:
-        return []
     if any(not isinstance(repo, str) or repo.count("/") != 1 for repo in repositories):
-        raise ValueError("Each repository must use owner/name format")
+        if repositories:
+            raise ValueError("Each repository must use owner/name format")
     if len(set(repositories)) != len(repositories):
         raise ValueError("Repository configuration contains duplicates")
     return repositories
@@ -112,65 +103,59 @@ def load_config(path: Path) -> list[str]:
 
 def linked_pull_requests(issue: dict[str, Any]) -> list[dict[str, Any]]:
     linked: dict[tuple[str, int], dict[str, Any]] = {}
+    closing = issue.get("closedByPullRequestsReferences") or {}
     timeline = issue.get("timelineItems") or {}
-    if timeline.get("pageInfo", {}).get("hasNextPage"):
+    if closing.get("pageInfo", {}).get("hasNextPage") or timeline.get("pageInfo", {}).get("hasNextPage"):
         raise GitHubAPIError(
-            f"Issue #{issue['number']} has more than 100 cross-reference events; "
-            "refusing to make an incomplete linked-PR decision"
+            f"Issue #{issue['number']} has more than 100 linked-PR references; "
+            "refusing an incomplete eligibility decision"
         )
+    for pr in closing.get("nodes", []):
+        linked[(pr.get("url", ""), pr["number"])] = {
+            "number": pr["number"], "url": pr.get("url"), "state": pr.get("state"),
+            "merged": bool(pr.get("mergedAt")), "will_close_target": True,
+        }
     for event in timeline.get("nodes", []):
         pr = (event or {}).get("source")
         if not pr or "number" not in pr:
             continue
-        linked[(pr.get("url", ""), pr["number"])] = {
-            "number": pr["number"],
-            "url": pr.get("url"),
-            "state": pr.get("state"),
+        key = (pr.get("url", ""), pr["number"])
+        linked[key] = {
+            "number": pr["number"], "url": pr.get("url"), "state": pr.get("state"),
             "merged": bool(pr.get("mergedAt")),
             "will_close_target": bool(event.get("willCloseTarget")),
         }
     return list(linked.values())
 
 
-def issue_record(repo: str, issue: dict[str, Any], now: datetime) -> dict[str, Any]:
-    assignees = (issue.get("assignees") or {}).get("nodes", [])
-    labels = [item["name"] for item in (issue.get("labels") or {}).get("nodes", [])]
-    comment_count = (issue.get("comments") or {}).get("totalCount", 0)
-    body = issue.get("body") or ""
-    updated_at = datetime.fromisoformat(issue["updatedAt"].replace("Z", "+00:00"))
-    inactivity_days = max(0, (now - updated_at).days)
-    linked_prs = linked_pull_requests(issue)
-    normalized_labels = {label.lower() for label in labels}
+def issue_record(repo: str, raw: dict[str, Any], now: datetime) -> dict[str, Any]:
+    assignees = (raw.get("assignees") or {}).get("nodes", [])
+    labels = [item["name"] for item in (raw.get("labels") or {}).get("nodes", [])]
+    comments = (raw.get("comments") or {}).get("totalCount", 0)
+    body = raw.get("body") or ""
+    updated = datetime.fromisoformat(raw["updatedAt"].replace("Z", "+00:00"))
+    age = max(0, (now - updated).days)
+    normalized = {label.lower() for label in labels}
     return {
-        "node_id": issue["id"],
-        "issue_id": f"{repo}#{issue['number']}",
-        "repo": repo,
-        "number": issue["number"],
-        "title": issue["title"],
-        "url": issue["url"],
-        "body": body,
-        "state": issue["state"].lower(),
-        "locked": issue["locked"],
-        "created_at": issue["createdAt"],
-        "updated_at": issue["updatedAt"],
-        "closed_at": issue.get("closedAt"),
-        "labels": labels,
-        "assignees": [person["login"] for person in assignees],
-        "comment_count": comment_count,
-        "linked_prs": linked_prs,
+        "node_id": raw["id"], "issue_id": f"{repo}#{raw['number']}",
+        "repo": repo, "number": raw["number"], "title": raw["title"],
+        "url": raw["url"], "body": body, "state": raw["state"].lower(),
+        "locked": raw["locked"], "created_at": raw["createdAt"],
+        "updated_at": raw["updatedAt"], "closed_at": raw.get("closedAt"),
+        "labels": labels, "assignees": [person["login"] for person in assignees],
+        "comment_count": comments, "linked_prs": linked_pull_requests(raw),
         "signals": {
-            "inactive_over_90_days": inactivity_days > INACTIVITY_DAYS,
-            "inactivity_days": inactivity_days,
-            "high_comment_count": comment_count > HIGH_COMMENT_COUNT,
+            "inactive_over_90_days": age > INACTIVITY_DAYS, "inactivity_days": age,
+            "high_comment_count": comments > HIGH_COMMENT_COUNT,
             "short_body": len(body) < SHORT_BODY_LENGTH,
-            "help_wanted": "help wanted" in normalized_labels,
-            "good_first_issue": "good first issue" in normalized_labels,
+            "help_wanted": "help wanted" in normalized,
+            "good_first_issue": "good first issue" in normalized,
         },
     }
 
 
 def exclusion_reasons(issue: dict[str, Any]) -> list[str]:
-    reasons: list[str] = []
+    reasons = []
     if issue["state"] != "open":
         reasons.append("issue_closed")
     if issue["assignees"]:
@@ -187,9 +172,9 @@ def exclusion_reasons(issue: dict[str, Any]) -> list[str]:
 
 def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dict[str, Any]]:
     owner, name = repo.split("/", 1)
-    since = (now - timedelta(days=30)).isoformat().replace("+00:00", "Z") if mode == "recent" else None
-    cursor = None
-    records: list[dict[str, Any]] = []
+    cutoff = now - timedelta(days=30)
+    since = cutoff.isoformat().replace("+00:00", "Z") if mode == "recent" else None
+    cursor, records = None, []
     while True:
         data = graphql(token, ISSUES_QUERY, {
             "owner": owner, "name": name, "cursor": cursor, "since": since,
@@ -198,33 +183,33 @@ def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dic
         if repository is None:
             raise GitHubAPIError(f"Repository not accessible or not found: {repo}")
         connection = repository["issues"]
-        for raw_issue in connection["nodes"]:
-            if (raw_issue.get("assignees") or {}).get("pageInfo", {}).get("hasNextPage"):
-                raise GitHubAPIError(f"Issue #{raw_issue['number']} has more than 100 assignees")
-            if (raw_issue.get("labels") or {}).get("pageInfo", {}).get("hasNextPage"):
-                raise GitHubAPIError(f"Issue #{raw_issue['number']} has more than 100 labels")
-            record = issue_record(repo, raw_issue, now)
+        for raw in connection["nodes"]:
+            for field in ("assignees", "labels", "closedByPullRequestsReferences", "timelineItems"):
+                if (raw.get(field) or {}).get("pageInfo", {}).get("hasNextPage"):
+                    raise GitHubAPIError(
+                        f"Issue #{raw['number']} has more than 100 {field}; "
+                        "refusing incomplete issue metadata"
+                    )
+            item = issue_record(repo, raw, now)
             if mode == "recent":
-                created = datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
-                updated = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
-                cutoff = now - timedelta(days=30)
+                created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+                updated = datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00"))
                 if created < cutoff and updated < cutoff:
                     continue
-            records.append(record)
+            records.append(item)
         page = connection["pageInfo"]
         if not page["hasNextPage"]:
-            break
+            return records
         cursor = page["endCursor"]
         if not cursor:
             raise GitHubAPIError(f"GitHub returned hasNextPage without a cursor for {repo}")
-    return records
 
 
 def refresh_existing_issues(
-    token: str, existing_issues: list[dict[str, Any]], now: datetime
+    token: str, existing: list[dict[str, Any]], now: datetime
 ) -> list[dict[str, Any]]:
     refreshed = []
-    for previous in existing_issues:
+    for previous in existing:
         owner, name = previous["repo"].split("/", 1)
         data = graphql(token, ISSUE_BY_NUMBER_QUERY, {
             "owner": owner, "name": name, "number": int(previous["number"]),
@@ -232,20 +217,18 @@ def refresh_existing_issues(
         repository = data.get("repository")
         current = repository.get("issue") if repository else None
         if current is None:
-            item = {**previous, "state": "not_found", "missing_from_github": True}
+            refreshed.append({**previous, "state": "not_found", "missing_from_github": True})
         else:
             item = issue_record(previous["repo"], current, now)
             item["missing_from_github"] = False
             item["lifecycle_exclusion_reasons"] = exclusion_reasons(item)
-        refreshed.append(item)
+            refreshed.append(item)
     return refreshed
 
 
-def load_existing(path: Path | None) -> list[dict[str, Any]]:
-    if path is None or not path.exists():
-        return []
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return data.get("issues", data) if isinstance(data, dict) else data
+def write_output(path: Path, output: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> int:
@@ -255,19 +238,25 @@ def main() -> int:
     parser.add_argument("--existing-issues", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("build/discovery.json"))
     args = parser.parse_args()
-
     try:
         repositories = load_config(args.config)
+        now = datetime.now(timezone.utc)
         if not repositories:
+            write_output(args.output, {
+                "schema_version": 1, "generated_at": now.isoformat(),
+                "discovery_mode": args.mode, "repositories_scanned": [],
+                "eligible_new_issues": [], "excluded_issues": [],
+                "refreshed_existing_issues": [],
+                "notes": ["No repositories configured; safe no-op.",
+                          "Jev classification is deferred; no model calls are made."],
+            })
             print("No repositories configured; discovery is a safe no-op.")
             return 0
+
         token = os.environ.get("GITHUB_TOKEN")
         if not token:
             raise ValueError("GITHUB_TOKEN is required")
-
-        now = datetime.now(timezone.utc)
-        new_eligible: list[dict[str, Any]] = []
-        excluded: list[dict[str, Any]] = []
+        eligible, excluded = [], []
         for repo in repositories:
             print(f"Discovering {repo} ({args.mode})")
             for issue in discover_issues(token, repo, args.mode, now):
@@ -277,30 +266,26 @@ def main() -> int:
                 else:
                     issue["eligible"] = True
                     issue["exclusion_reasons"] = []
-                    new_eligible.append(issue)
+                    eligible.append(issue)
 
-        existing = load_existing(args.existing_issues)
+        existing = []
+        if args.existing_issues and args.existing_issues.exists():
+            loaded = json.loads(args.existing_issues.read_text(encoding="utf-8"))
+            existing = loaded.get("issues", loaded) if isinstance(loaded, dict) else loaded
         refreshed = refresh_existing_issues(token, existing, now) if existing else []
-        output = {
-            "schema_version": 1,
-            "generated_at": now.isoformat(),
-            "discovery_mode": args.mode,
-            "repositories_scanned": repositories,
-            "eligible_new_issues": new_eligible,
-            "excluded_issues": excluded,
+        write_output(args.output, {
+            "schema_version": 1, "generated_at": now.isoformat(),
+            "discovery_mode": args.mode, "repositories_scanned": repositories,
+            "eligible_new_issues": eligible, "excluded_issues": excluded,
             "refreshed_existing_issues": refreshed,
             "notes": [
                 "Jev classification is deferred; no model calls are made.",
                 "Content-based spam detection is not automated in this version.",
-                "Existing issue refresh runs when --existing-issues is supplied; Phase 4 will provide persisted dashboard state.",
+                "Existing issue refresh accepts --existing-issues; Phase 4 will connect persisted dashboard state.",
             ],
-        }
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
-        print(
-            f"Completed: {len(new_eligible)} eligible, {len(excluded)} excluded, "
-            f"{len(refreshed)} existing refreshed. Output: {args.output}"
-        )
+        })
+        print(f"Completed: {len(eligible)} eligible, {len(excluded)} excluded, "
+              f"{len(refreshed)} existing refreshed. Output: {args.output}")
         return 0
     except (ValueError, GitHubAPIError, KeyError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
