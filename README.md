@@ -48,7 +48,23 @@ Soft signals retained on eligible issues:
 
 Closed issues are not part of new discovery. Closed, unmerged linked PRs do not automatically exclude an issue.
 
-Content-based spam detection is intentionally not automated yet; no keyword heuristics are used to discard issues. Jev classification is deferred as a future enhancement.
+Content-based spam detection is intentionally not automated; no keyword heuristics are used to discard issues.
+
+### Optional one-shot classifier
+
+A provider-neutral adapter runs after deterministic hard filters. Jev is the first provider; additional one-shot classifiers can be added by implementing the `OneShotClassifier` contract and registering a factory in `classifiers/__init__.py`.
+
+Classification is disabled by default. To enable Jev, configure:
+
+```yaml
+classification:
+  enabled: true
+  provider: typesafe_jev
+  options:
+    model: jev-latest
+```
+
+Set `TYPESAFE_API_KEY` in the environment (or as a GitHub Actions secret). Results are advisory annotations (`relevant`, `noise`, or `uncertain`); they do not change deterministic eligibility. Provider errors are recorded and fail open, retaining the issue. The SDK is pinned in `requirements.txt`.
 
 ### Existing issue refresh
 
