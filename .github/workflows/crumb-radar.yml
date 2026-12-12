@@ -6,33 +6,33 @@ on:
     - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
-      lookback_days:
-        description: "How far back to scan"
+      discovery_mode:
+        description: "How broadly to discover open issues"
         required: true
         type: choice
-        default: "30"
+        default: recent
         options:
-          - "7"
-          - "14"
-          - "30"
-          - "60"
-          - "90"
+          - recent
+          - all
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 concurrency:
   group: crumb-radar-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  workflow-bootstrap:
-    name: Workflow bootstrap
+  discover:
+    name: Discover and filter issues
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
 
     env:
-      LOOKBACK_DAYS: ${{ inputs.lookback_days || '30' }}
+      DISCOVERY_MODE: ${{ inputs.discovery_mode || 'recent' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Check out repository
@@ -43,8 +43,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate workflow inputs
-        run: |
-          python --version
-          echo "Trigger: ${{ github.event_name }}"
-          echo "Lookback days: ${LOOKBACK_DAYS}"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run deterministic discovery
+        run: python scan.py --mode "$DISCOVERY_MODE"
+
+      - name: Upload discovery output
+        uses: actions/upload-artifact@v4
+        with:
+          name: crumb-radar-discovery
+          path: build/discovery.json
+          if-no-files-found: error
+          retention-days: 14
