@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from classifiers import create_classifier, register_classifier
 from classifiers.base import ClassificationResult
+from scan import annotate_classification
 
 
 class FakeClassifier:
@@ -60,6 +61,34 @@ class ClassifierAdapterTests(unittest.TestCase):
         self.assertEqual(result.label, "uncertain")
         self.assertEqual(result.confidence, 0.72)
         self.assertEqual(result.model, "jev-test")
+
+
+    def test_noise_annotation_does_not_change_eligibility(self):
+        class NoiseClassifier:
+            provider = "fake"
+
+            def classify(self, issue):
+                return ClassificationResult(
+                    label="noise", confidence=0.99, provider=self.provider
+                )
+
+        issue = {"eligible": True, "exclusion_reasons": []}
+        annotate_classification(issue, NoiseClassifier())
+        self.assertEqual(issue["classification"]["label"], "noise")
+        self.assertTrue(issue["eligible"])
+        self.assertEqual(issue["exclusion_reasons"], [])
+
+    def test_classifier_error_fails_open(self):
+        class BrokenClassifier:
+            provider = "broken"
+
+            def classify(self, issue):
+                raise RuntimeError("provider unavailable")
+
+        issue = {"eligible": True, "exclusion_reasons": []}
+        annotate_classification(issue, BrokenClassifier())
+        self.assertEqual(issue["classification"]["status"], "error")
+        self.assertTrue(issue["eligible"])
 
 
 if __name__ == "__main__":
