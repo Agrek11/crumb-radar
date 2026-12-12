@@ -33,6 +33,7 @@ jobs:
     env:
       DISCOVERY_MODE: ${{ inputs.discovery_mode || 'recent' }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
 
     steps:
       - name: Check out repository
