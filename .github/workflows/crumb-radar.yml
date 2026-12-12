@@ -47,6 +47,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
       - name: Run deterministic discovery
         run: python scan.py --mode "$DISCOVERY_MODE"
 
