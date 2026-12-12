@@ -3,3 +3,11 @@
 # Keep this list empty until that decision is made; an accidental run must not
 # silently scan the provisional repositories from the project notes.
 repositories: []
+
+# Optional semantic noise annotation after deterministic hard filters.
+# Disabled by default. Add another provider by implementing/registering an adapter.
+classification:
+  enabled: false
+  provider: typesafe_jev
+  options:
+    model: jev-latest
