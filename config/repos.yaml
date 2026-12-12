@@ -1,0 +1,5 @@
+# CrumbRadar repository watchlist
+# TODO: Select and confirm the final repository list before enabling discovery.
+# Keep this list empty until that decision is made; an accidental run must not
+# silently scan the provisional repositories from the project notes.
+repositories: []
