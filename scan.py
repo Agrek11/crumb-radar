@@ -14,6 +14,8 @@ from typing import Any
 
 import yaml
 
+from classifiers import create_classifier
+
 GRAPHQL_URL = "https://api.github.com/graphql"
 PAGE_SIZE = 50
 INACTIVITY_DAYS = 90
@@ -99,6 +101,47 @@ def load_config(path: Path) -> list[str]:
     if len(set(repositories)) != len(repositories):
         raise ValueError("Repository configuration contains duplicates")
     return repositories
+
+
+def load_classification_config(path: Path) -> dict[str, Any]:
+    """Read optional classifier settings; classification is disabled by default."""
+    config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    settings = config.get("classification", {}) or {}
+    if not isinstance(settings, dict):
+        raise ValueError("'classification' configuration must be a mapping")
+    if not settings.get("enabled", False):
+        return {"enabled": False}
+    provider = settings.get("provider")
+    if not isinstance(provider, str) or not provider:
+        raise ValueError("Enabled classification requires a provider name")
+    options = settings.get("options", {}) or {}
+    if not isinstance(options, dict):
+        raise ValueError("classification.options must be a mapping")
+    return {"enabled": True, "provider": provider, "options": options}
+
+
+def annotate_classification(
+    issue: dict[str, Any], classifier: Any
+) -> dict[str, Any]:
+    """Attach advisory classifier output; never change deterministic eligibility."""
+    try:
+        result = classifier.classify(issue)
+        issue["classification"] = {
+            "status": "completed",
+            "label": result.label,
+            "confidence": result.confidence,
+            "provider": result.provider,
+            "model": result.model,
+            "details": result.details,
+        }
+    except Exception as exc:
+        # Fail open: a provider outage must never discard a potentially useful issue.
+        issue["classification"] = {
+            "status": "error",
+            "provider": getattr(classifier, "provider", "unknown"),
+            "error": str(exc),
+        }
+    return issue
 
 
 def linked_pull_requests(issue: dict[str, Any]) -> list[dict[str, Any]]:
@@ -248,10 +291,18 @@ def main() -> int:
                 "eligible_new_issues": [], "excluded_issues": [],
                 "refreshed_existing_issues": [],
                 "notes": ["No repositories configured; safe no-op.",
-                          "Jev classification is deferred; no model calls are made."],
+                          "Optional one-shot classification is disabled unless configured."],
             })
             print("No repositories configured; discovery is a safe no-op.")
             return 0
+
+        classification_config = load_classification_config(args.config)
+        classifier = (
+            create_classifier(
+                classification_config["provider"], classification_config.get("options")
+            )
+            if classification_config["enabled"] else None
+        )
 
         token = os.environ.get("GITHUB_TOKEN")
         if not token:
@@ -266,6 +317,8 @@ def main() -> int:
                 else:
                     issue["eligible"] = True
                     issue["exclusion_reasons"] = []
+                    if classifier is not None:
+                        annotate_classification(issue, classifier)
                     eligible.append(issue)
 
         existing = []
@@ -279,8 +332,8 @@ def main() -> int:
             "eligible_new_issues": eligible, "excluded_issues": excluded,
             "refreshed_existing_issues": refreshed,
             "notes": [
-                "Jev classification is deferred; no model calls are made.",
-                "Content-based spam detection is not automated in this version.",
+                "Optional one-shot classification runs only after deterministic hard filters.",
+                "Classifier output is advisory and never changes deterministic eligibility.",
                 "Existing issue refresh accepts --existing-issues; Phase 4 will connect persisted dashboard state.",
             ],
         })
