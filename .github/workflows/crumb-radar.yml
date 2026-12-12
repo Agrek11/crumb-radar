@@ -1,0 +1,50 @@
+name: CrumbRadar
+
+on:
+  schedule:
+    # Daily at 07:30 IST (02:00 UTC).
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "How far back to scan"
+        required: true
+        type: choice
+        default: "30"
+        options:
+          - "7"
+          - "14"
+          - "30"
+          - "60"
+          - "90"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crumb-radar-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  workflow-bootstrap:
+    name: Workflow bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      LOOKBACK_DAYS: ${{ inputs.lookback_days || '30' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate workflow inputs
+        run: |
+          python --version
+          echo "Trigger: ${{ github.event_name }}"
+          echo "Lookback days: ${LOOKBACK_DAYS}"
