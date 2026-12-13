@@ -24,6 +24,7 @@ on:
       - "score.py"
       - "consolidate.py"
       - "config/**"
+      - "docs/**"
       - "tests/**"
       - "requirements*.txt"
       - ".github/workflows/crumb-radar.yml"
@@ -35,6 +36,7 @@ on:
       - "score.py"
       - "consolidate.py"
       - "config/**"
+      - "docs/**"
       - "tests/**"
       - "requirements*.txt"
       - ".github/workflows/crumb-radar.yml"
@@ -79,6 +81,12 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     env:
       DISCOVERY_MODE: ${{ inputs.discovery_mode || 'recent' }}
@@ -126,6 +134,9 @@ jobs:
       - name: Consolidate state and dashboard data
         run: python consolidate.py --state state.json --data docs/data.json
 
+      - name: Stage deployed fallback state
+        run: cp state.json docs/state.json
+
       - name: Save state to cache
         uses: actions/cache/save@v4
         with:
@@ -140,10 +151,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload dashboard data
-        uses: actions/upload-artifact@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: crumb-radar-dashboard
-          path: docs/data.json
-          if-no-files-found: error
-          retention-days: 14
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

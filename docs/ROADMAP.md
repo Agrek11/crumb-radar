@@ -7,10 +7,10 @@
 | Phase | Name | Scope | Status |
 |---|---|---|---|
 | 1 | GitHub Actions foundation | Daily cron, manual trigger, Python 3.12 runner, workflow setup | Merged |
-| 2 | Discovery & filtering | GitHub GraphQL, seven-repo watchlist, recent/all discovery modes, deterministic filters, existing issue lifecycle refresh, pluggable Jev classifier | PR #2 open |
+| 2 | Discovery & filtering | GitHub GraphQL, seven-repo watchlist, recent/all discovery modes, deterministic filters, existing issue lifecycle refresh, pluggable Jev classifier | Merged |
 | 3 | LLM scoring | Weighted 4-dimension rubric, strict JSON output, evidence-based scoring, effort tiers, GPU requirement and red flags | Merged |
-| 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | PR open |
-| 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | Not started |
+| 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | Merged |
+| 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | In review |
 
 ## Phase details
 
@@ -51,11 +51,11 @@ Score each candidate on four dimensions:
 - No generated data committed to Git.
 
 ### Phase 5 — Dashboard
-- Static vanilla HTML, CSS and JavaScript.
-- Ranked candidate list.
-- Score breakdown and issue explanations.
-- Repository, effort tier and lifecycle status.
-- Reads generated `data.json`.
+- Static vanilla HTML, CSS and JavaScript in `docs/`.
+- Ranked candidate list with pagination (10 per page), column sorting and filters.
+- Score color tiers and an expandable panel with the full score breakdown and explanations.
+- Repository links, lifecycle status, GPU flag and last-seen time.
+- Reads generated `docs/data.json`; deployed to GitHub Pages from the Actions artifact.
 
 ## Final architecture
 
@@ -75,7 +75,7 @@ Exact `owner/name` slugs still need confirming before `config/repos.yaml` can be
 
 ## Next step
 
-Merge Phase 4 (consolidation + state persistence), then build the Phase 5 dashboard and enable Pages deployment.
+Enable GitHub Pages (Settings → Pages → Source: GitHub Actions), confirm the seven repository slugs, then run a manual scan to populate the dashboard.
 
 ## Guiding principle
 
