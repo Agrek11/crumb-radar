@@ -103,6 +103,27 @@ Output goes to `build/scores.json` (never committed):
 
 Provider output is validated strictly (0–10 integers, enums, evidence must appear in the issue text). A malformed response gets one retry, then the issue is recorded with `status: "error"` rather than dropped. Unchanged issues are reused from the existing scores file via a content fingerprint.
 
+### Phase 4: consolidation
+
+`consolidate.py` merges discovery, scores and the previous state into one durable `state.json` plus the dashboard's `docs/data.json`.
+
+```bash
+python consolidate.py \
+  --discovery build/discovery.json \
+  --scores build/scores.json \
+  --state state.json \
+  --data docs/data.json
+```
+
+- New issues are added with `first_seen`; existing ones update metadata and lifecycle status while preserving `first_seen`.
+- Lifecycle status: `open`, `closed`, `assigned`, `locked`, `linked_pr`, `merged_pr`, `missing`.
+- Closed or otherwise terminal issues are removed 7 days after they close; open issues never expire.
+- State is capped at 2,000 issues (oldest terminal entries evicted first).
+- Scoring errors never overwrite a previous good score.
+- Dashboard data is ranked by total score and includes rationales, evidence, effort, GPU flag and lifecycle reasons. Pagination, sorting and filtering happen client-side.
+
+Persistence in CI: the state file is restored from the Actions cache (`state-` prefix), falls back to the deployed `state.json`, then starts empty on bootstrap. Updated state is saved back under `state-${{ github.run_id }}`. Nothing generated is committed.
+
 ### Tests
 
 ```bash

@@ -1,5 +1,7 @@
+import io
 import json
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -240,7 +242,22 @@ class ConfigTests(unittest.TestCase):
 
     def test_scoring_disabled_by_default(self):
         path = self.write_config("repositories: []\n")
-        self.assertFalse(score.load_config(path)["scoring"]["enabled"])
+        settings = score.load_config(path)["scoring"]
+        self.assertFalse(settings["enabled"])
+        self.assertEqual(settings["options"], {})
+
+    def test_disabled_scoring_keeps_options_for_workflow_override(self):
+        path = self.write_config(
+            "repositories: []\n"
+            "scoring:\n"
+            "  enabled: false\n"
+            "  provider: openai_compatible\n"
+            "  options:\n"
+            "    model: gpt-4.1-mini\n"
+        )
+        settings = score.load_config(path)["scoring"]
+        self.assertFalse(settings["enabled"])
+        self.assertEqual(settings["options"]["model"], "gpt-4.1-mini")
 
     def test_scoring_options_are_loaded(self):
         path = self.write_config(
@@ -299,7 +316,8 @@ class ScoreCliTests(unittest.TestCase):
             "--input", str(discovery), "--output", str(output),
             "--config", str(config),
         ]
-        with patch.object(sys, "argv", argv):
+        with patch.object(sys, "argv", argv), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             code = score.main()
 
         self.assertEqual(code, 0)

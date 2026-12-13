@@ -22,6 +22,7 @@ on:
       - "classifiers/**"
       - "scoring/**"
       - "score.py"
+      - "consolidate.py"
       - "config/**"
       - "tests/**"
       - "requirements*.txt"
@@ -32,6 +33,7 @@ on:
       - "classifiers/**"
       - "scoring/**"
       - "score.py"
+      - "consolidate.py"
       - "config/**"
       - "tests/**"
       - "requirements*.txt"
@@ -82,6 +84,7 @@ jobs:
       DISCOVERY_MODE: ${{ inputs.discovery_mode || 'recent' }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+      CRUMB_SCORER_API_KEY: ${{ secrets.CRUMB_SCORER_API_KEY }}
 
     steps:
       - name: Check out repository
@@ -95,17 +98,52 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Restore state from cache
+        uses: actions/cache/restore@v4
+        with:
+          path: state.json
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Restore state from deployed fallback
+        run: |
+          if [ ! -f state.json ]; then
+            url="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/state.json"
+            curl -fsSL "$url?t=$(date +%s)" -o state.json || rm -f state.json
+          fi
+
       - name: Install optional classifier SDK
         if: env.TYPESAFE_API_KEY != ''
         run: pip install -r requirements-classifier.txt
 
       - name: Run deterministic discovery
-        run: python scan.py --mode "$DISCOVERY_MODE"
+        run: python scan.py --mode "$DISCOVERY_MODE" --existing-issues state.json
+
+      - name: Score new candidates
+        if: env.CRUMB_SCORER_API_KEY != ''
+        run: python score.py --provider openai_compatible --existing-state state.json
+
+      - name: Consolidate state and dashboard data
+        run: python consolidate.py --state state.json --data docs/data.json
+
+      - name: Save state to cache
+        uses: actions/cache/save@v4
+        with:
+          path: state.json
+          key: state-${{ github.run_id }}
 
       - name: Upload discovery output
         uses: actions/upload-artifact@v4
         with:
           name: crumb-radar-discovery
           path: build/discovery.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload dashboard data
+        uses: actions/upload-artifact@v4
+        with:
+          name: crumb-radar-dashboard
+          path: docs/data.json
           if-no-files-found: error
           retention-days: 14

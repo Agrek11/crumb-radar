@@ -19,6 +19,12 @@ SCORING_OPTION_KEYS = (
     "model", "base_url", "timeout_seconds", "max_body_chars", "api_key_env", "json_mode",
 )
 
+STATE_SCORE_FIELDS = (
+    "issue_id", "repo", "number", "title", "url", "scores", "total", "surfaced",
+    "effort", "why_crumb", "needs_gpu", "gpu_notes", "red_flags", "provider",
+    "model", "rubric_version", "fingerprint",
+)
+
 
 def load_config(path: Path) -> dict[str, Any]:
     """Read scoring settings and optional per-repository descriptions."""
@@ -31,16 +37,19 @@ def load_config(path: Path) -> dict[str, Any]:
     settings = config.get("scoring") or {}
     if not isinstance(settings, dict):
         raise ValueError("'scoring' configuration must be a mapping")
-    scoring: dict[str, Any] = {"enabled": False}
-    if settings.get("enabled", False):
-        provider = settings.get("provider")
-        if not isinstance(provider, str) or not provider:
-            raise ValueError("Enabled scoring requires a provider name")
-        raw_options = settings.get("options") or {}
-        if not isinstance(raw_options, dict):
-            raise ValueError("scoring.options must be a mapping")
-        options = {key: raw_options[key] for key in SCORING_OPTION_KEYS if key in raw_options}
-        scoring = {"enabled": True, "provider": provider, "options": options}
+    raw_options = settings.get("options") or {}
+    if not isinstance(raw_options, dict):
+        raise ValueError("scoring.options must be a mapping")
+    options = {key: raw_options[key] for key in SCORING_OPTION_KEYS if key in raw_options}
+    scoring: dict[str, Any] = {
+        "enabled": bool(settings.get("enabled", False)),
+        "provider": settings.get("provider"),
+        "options": options,
+    }
+    if scoring["enabled"] and (
+        not isinstance(scoring["provider"], str) or not scoring["provider"]
+    ):
+        raise ValueError("Enabled scoring requires a provider name")
 
     descriptions: dict[str, str] = {}
     repositories = config.get("repositories") or []
@@ -64,6 +73,36 @@ def load_existing_scores(path: Path | None) -> list[dict[str, Any]]:
     return results
 
 
+def load_state_scores(path: Path | None) -> list[dict[str, Any]]:
+    """Reuse previously scored issues from the Phase 4 state file."""
+    if path is None or not path.is_file():
+        return []
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    issues = loaded.get("issues") if isinstance(loaded, dict) else loaded
+    if not isinstance(issues, list):
+        raise ValueError("State file must contain an 'issues' list")
+    records = []
+    for item in issues:
+        if not isinstance(item, dict) or item.get("scoring_status") != "scored":
+            continue
+        if not isinstance(item.get("scores"), dict):
+            continue
+        record = {key: item.get(key) for key in STATE_SCORE_FIELDS}
+        record["scored_at"] = item.get("last_scored_at")
+        record["status"] = "scored"
+        records.append(record)
+    return records
+
+
+def merge_cached_scores(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for group in groups:
+        for record in group:
+            if isinstance(record, dict) and record.get("issue_id"):
+                merged.setdefault(str(record["issue_id"]), record)
+    return list(merged.values())
+
+
 def write_output(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -75,6 +114,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=Path("build/scores.json"))
     parser.add_argument("--config", type=Path, default=Path("config/repos.yaml"))
     parser.add_argument("--existing-scores", type=Path, default=None)
+    parser.add_argument("--existing-state", type=Path, default=None)
     parser.add_argument("--provider", default=None)
     parser.add_argument("--model", default=None)
     parser.add_argument("--limit", type=int, default=None)
@@ -108,7 +148,10 @@ def main() -> int:
         existing_path = args.existing_scores
         if existing_path is None and args.output.is_file():
             existing_path = args.output
-        existing = load_existing_scores(existing_path)
+        existing = merge_cached_scores(
+            load_existing_scores(existing_path),
+            load_state_scores(args.existing_state),
+        )
 
         now = datetime.now(timezone.utc)
         results = score_issues(

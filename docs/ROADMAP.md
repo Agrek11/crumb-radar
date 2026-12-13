@@ -8,8 +8,8 @@
 |---|---|---|---|
 | 1 | GitHub Actions foundation | Daily cron, manual trigger, Python 3.12 runner, workflow setup | Merged |
 | 2 | Discovery & filtering | GitHub GraphQL, seven-repo watchlist, recent/all discovery modes, deterministic filters, existing issue lifecycle refresh, pluggable Jev classifier | PR #2 open |
-| 3 | LLM scoring | Weighted 4-dimension rubric, strict JSON output, evidence-based scoring, effort tiers, GPU requirement and red flags | Not started |
-| 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | Not started |
+| 3 | LLM scoring | Weighted 4-dimension rubric, strict JSON output, evidence-based scoring, effort tiers, GPU requirement and red flags | Merged |
+| 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | PR open |
 | 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | Not started |
 
 ## Phase details
@@ -75,7 +75,7 @@ Exact `owner/name` slugs still need confirming before `config/repos.yaml` can be
 
 ## Next step
 
-Finish reviewing and merging PR #2 after validating its tests, then move to Phase 3.
+Merge Phase 4 (consolidation + state persistence), then build the Phase 5 dashboard and enable Pages deployment.
 
 ## Guiding principle
 
