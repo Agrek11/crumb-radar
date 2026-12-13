@@ -20,6 +20,8 @@ on:
     paths:
       - "scan.py"
       - "classifiers/**"
+      - "scoring/**"
+      - "score.py"
       - "config/**"
       - "tests/**"
       - "requirements*.txt"
@@ -28,6 +30,8 @@ on:
     paths:
       - "scan.py"
       - "classifiers/**"
+      - "scoring/**"
+      - "score.py"
       - "config/**"
       - "tests/**"
       - "requirements*.txt"

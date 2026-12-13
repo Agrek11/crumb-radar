@@ -80,6 +80,29 @@ The adapter is imported lazily, so a missing SDK produces a clear error instead 
 
 The scanner exposes an optional `--existing-issues` input for lifecycle refresh. Phase 4 will connect this to persisted dashboard state. Until then, a normal Phase 2 run has no prior dashboard dataset to refresh. Known issues are refreshed with batched GraphQL alias queries, duplicates are collapsed, and issues already discovered in the same run are not refreshed twice.
 
+### Phase 3: scoring
+
+Candidates are scored on four weighted dimensions: Backend & Systems Fit 35%, Actionability & Repro Clarity 25%, War Dogs Signal 20%, Mergeability & Scope 20%. An issue is surfaced only when `total >= 75` **and** backend fit `>= 6`.
+
+```bash
+python score.py --provider fake                        # deterministic, no network
+python score.py --provider openai_compatible \
+  --model gpt-4.1-mini                                 # reads build/discovery.json
+```
+
+Scoring is disabled by default through `scoring.enabled` in `config/repos.yaml`. The optional per-repo `description` entries are passed to the model as context.
+
+The OpenAI-compatible adapter uses only the standard library and works with any compatible endpoint (`base_url`), including OpenAI, OpenRouter, Groq, Together, Ollama, vLLM, and the Anthropic/Gemini compatibility endpoints. The key is read from `CRUMB_SCORER_API_KEY`. An ad-hoc provider only needs to implement `IssueScorer.score()` and register a factory in `scoring/__init__.py`.
+
+Output goes to `build/scores.json` (never committed):
+
+- Scores, rationales and verbatim evidence per dimension, plus the computed total.
+- Effort tier (`warm-up`, `systems`, `skip`), `why_crumb`, `needs_gpu` (independent flag), `gpu_notes` and `red_flags`.
+- `model`, `provider` and `rubric_version` for reproducibility.
+- Deterministic eligibility is never changed, and near-misses are retained with `surfaced: false`.
+
+Provider output is validated strictly (0–10 integers, enums, evidence must appear in the issue text). A malformed response gets one retry, then the issue is recorded with `status: "error"` rather than dropped. Unchanged issues are reused from the existing scores file via a content fingerprint.
+
 ### Tests
 
 ```bash
