@@ -14,21 +14,65 @@ on:
         options:
           - recent
           - all
+  push:
+    branches:
+      - main
+    paths:
+      - "scan.py"
+      - "classifiers/**"
+      - "config/**"
+      - "tests/**"
+      - "requirements*.txt"
+      - ".github/workflows/crumb-radar.yml"
+  pull_request:
+    paths:
+      - "scan.py"
+      - "classifiers/**"
+      - "config/**"
+      - "tests/**"
+      - "requirements*.txt"
+      - ".github/workflows/crumb-radar.yml"
 
 permissions:
   contents: read
-  issues: read
-  pull-requests: read
 
 concurrency:
-  group: crumb-radar-${{ github.ref }}
+  group: crumb-radar-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
   discover:
     name: Discover and filter issues
+    # Scheduled and manual runs only; pull requests never scan live repositories.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
 
     env:
       DISCOVERY_MODE: ${{ inputs.discovery_mode || 'recent' }}
@@ -47,8 +91,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Install optional classifier SDK
+        if: env.TYPESAFE_API_KEY != ''
+        run: pip install -r requirements-classifier.txt
 
       - name: Run deterministic discovery
         run: python scan.py --mode "$DISCOVERY_MODE"

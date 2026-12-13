@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,17 @@ PAGE_SIZE = 50
 INACTIVITY_DAYS = 90
 HIGH_COMMENT_COUNT = 15
 SHORT_BODY_LENGTH = 150
+MAX_ATTEMPTS = 4
+MAX_BACKOFF_SECONDS = 60.0
+RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+RETRYABLE_GRAPHQL_ERRORS = frozenset({"RATE_LIMITED", "SECONDARY_RATE_LIMIT"})
+REFRESH_BATCH_SIZE = 20
+CONNECTION_FIELDS = (
+    "assignees",
+    "labels",
+    "closedByPullRequestsReferences",
+    "timelineItems",
+)
 
 ISSUE_FIELDS = """
   id number title url body state locked createdAt updatedAt closedAt
@@ -54,38 +66,91 @@ query($owner: String!, $name: String!, $cursor: String, $since: DateTime) {{
   }}
 }}
 """
-ISSUE_BY_NUMBER_QUERY = f"""
-query($owner: String!, $name: String!, $number: Int!) {{
-  repository(owner: $owner, name: $name) {{
-    issue(number: $number) {{ {ISSUE_FIELDS} }}
-  }}
-}}
-"""
 
 
 class GitHubAPIError(RuntimeError):
     pass
 
 
+def _retryable_errors(result: dict[str, Any]) -> bool:
+    """Return True when GraphQL reported a transient rate-limit condition."""
+    for error in result.get("errors") or []:
+        extensions = error.get("extensions") or {}
+        if error.get("type") in RETRYABLE_GRAPHQL_ERRORS:
+            return True
+        if extensions.get("code") in RETRYABLE_GRAPHQL_ERRORS:
+            return True
+    return False
+
+
+def _retry_delay(attempt: int, headers: Any = None) -> float:
+    """Prefer server-advertised waits, then fall back to exponential backoff."""
+    headers = headers or {}
+    retry_after = headers.get("Retry-After")
+    if retry_after is not None:
+        try:
+            return min(float(retry_after), MAX_BACKOFF_SECONDS)
+        except (TypeError, ValueError):
+            pass
+    reset = headers.get("X-RateLimit-Reset")
+    if reset is not None:
+        try:
+            wait = float(reset) - time.time()
+        except (TypeError, ValueError):
+            wait = 0
+        if wait > 0:
+            return min(wait, MAX_BACKOFF_SECONDS)
+    return min(2.0 ** attempt, MAX_BACKOFF_SECONDS)
+
+
 def graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-    request = urllib.request.Request(
-        GRAPHQL_URL,
-        data=json.dumps({"query": query, "variables": variables}).encode(),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
-                 "Accept": "application/vnd.github+json", "User-Agent": "crumb-radar"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            result = json.loads(response.read())
-    except urllib.error.HTTPError as exc:
-        raise GitHubAPIError(
-            f"GitHub HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}"
-        ) from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise GitHubAPIError(f"GitHub request failed: {exc}") from exc
-    if result.get("errors") or not result.get("data"):
-        raise GitHubAPIError(f"GitHub GraphQL error: {result.get('errors', 'no data')}")
-    return result["data"]
+    """Run a GraphQL call, retrying transient GitHub failures with backoff."""
+    last_error = "unknown error"
+    for attempt in range(MAX_ATTEMPTS):
+        final_attempt = attempt == MAX_ATTEMPTS - 1
+        request = urllib.request.Request(
+            GRAPHQL_URL,
+            data=json.dumps({"query": query, "variables": variables}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                     "Accept": "application/vnd.github+json", "User-Agent": "crumb-radar"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = response.read()
+                headers = response.headers
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            if exc.code not in RETRYABLE_HTTP_STATUS or final_attempt:
+                raise GitHubAPIError(f"GitHub HTTP {exc.code}: {detail}") from exc
+            last_error = f"GitHub HTTP {exc.code}: {detail}"
+            time.sleep(_retry_delay(attempt, exc.headers))
+            continue
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if final_attempt:
+                raise GitHubAPIError(f"GitHub request failed: {exc}") from exc
+            last_error = f"GitHub request failed: {exc}"
+            time.sleep(_retry_delay(attempt))
+            continue
+
+        try:
+            result = json.loads(body)
+        except ValueError as exc:
+            if final_attempt:
+                raise GitHubAPIError(f"GitHub returned invalid JSON: {exc}") from exc
+            last_error = f"GitHub returned invalid JSON: {exc}"
+            time.sleep(_retry_delay(attempt, headers))
+            continue
+
+        if result.get("errors") and _retryable_errors(result):
+            last_error = f"GitHub GraphQL error: {result['errors']}"
+            if final_attempt:
+                raise GitHubAPIError(last_error)
+            time.sleep(_retry_delay(attempt, headers))
+            continue
+        if result.get("errors") or not result.get("data"):
+            raise GitHubAPIError(f"GitHub GraphQL error: {result.get('errors', 'no data')}")
+        return result["data"]
+    raise GitHubAPIError(last_error)
 
 
 def load_config(path: Path) -> list[str]:
@@ -95,9 +160,15 @@ def load_config(path: Path) -> list[str]:
     repositories = config.get("repositories")
     if not isinstance(repositories, list):
         raise ValueError("config/repos.yaml must contain a 'repositories' list")
-    if any(not isinstance(repo, str) or repo.count("/") != 1 for repo in repositories):
-        if repositories:
-            raise ValueError("Each repository must use owner/name format")
+    invalid = [
+        repo for repo in repositories
+        if not isinstance(repo, str) or repo.count("/") != 1
+    ]
+    if invalid:
+        raise ValueError(
+            "Each repository must use owner/name format; invalid: "
+            + ", ".join(repr(repo) for repo in invalid)
+        )
     if len(set(repositories)) != len(repositories):
         raise ValueError("Repository configuration contains duplicates")
     return repositories
@@ -213,6 +284,16 @@ def exclusion_reasons(issue: dict[str, Any]) -> list[str]:
     return reasons
 
 
+def _ensure_complete_metadata(raw: dict[str, Any], repo: str) -> None:
+    """Refuse to decide eligibility from truncated nested connections."""
+    for field in CONNECTION_FIELDS:
+        if (raw.get(field) or {}).get("pageInfo", {}).get("hasNextPage"):
+            raise GitHubAPIError(
+                f"Issue #{raw['number']} in {repo} has more than 100 {field} entries; "
+                "refusing incomplete issue metadata"
+            )
+
+
 def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dict[str, Any]]:
     owner, name = repo.split("/", 1)
     cutoff = now - timedelta(days=30)
@@ -227,12 +308,7 @@ def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dic
             raise GitHubAPIError(f"Repository not accessible or not found: {repo}")
         connection = repository["issues"]
         for raw in connection["nodes"]:
-            for field in ("assignees", "labels", "closedByPullRequestsReferences", "timelineItems"):
-                if (raw.get(field) or {}).get("pageInfo", {}).get("hasNextPage"):
-                    raise GitHubAPIError(
-                        f"Issue #{raw['number']} has more than 100 {field}; "
-                        "refusing incomplete issue metadata"
-                    )
+            _ensure_complete_metadata(raw, repo)
             item = issue_record(repo, raw, now)
             if mode == "recent":
                 created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
@@ -248,24 +324,63 @@ def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dic
             raise GitHubAPIError(f"GitHub returned hasNextPage without a cursor for {repo}")
 
 
+def _refresh_query(numbers: list[int]) -> str:
+    aliases = "\n".join(
+        f"    issue_{number}: issue(number: {number}) {{ {ISSUE_FIELDS} }}"
+        for number in numbers
+    )
+    return f"""
+query($owner: String!, $name: String!) {{
+  repository(owner: $owner, name: $name) {{
+{aliases}
+  }}
+}}
+"""
+
+
+def _group_existing_issues(
+    existing: list[dict[str, Any]],
+) -> dict[str, dict[int, dict[str, Any]]]:
+    grouped: dict[str, dict[int, dict[str, Any]]] = {}
+    for previous in existing:
+        try:
+            repo = previous["repo"]
+            if not isinstance(repo, str) or repo.count("/") != 1:
+                raise ValueError("repository must use owner/name format")
+            number = int(previous["number"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid existing issue entry: {previous!r} ({exc})") from exc
+        grouped.setdefault(repo, {}).setdefault(number, previous)
+    return grouped
+
+
 def refresh_existing_issues(
     token: str, existing: list[dict[str, Any]], now: datetime
 ) -> list[dict[str, Any]]:
-    refreshed = []
-    for previous in existing:
-        owner, name = previous["repo"].split("/", 1)
-        data = graphql(token, ISSUE_BY_NUMBER_QUERY, {
-            "owner": owner, "name": name, "number": int(previous["number"]),
-        })
-        repository = data.get("repository")
-        current = repository.get("issue") if repository else None
-        if current is None:
-            refreshed.append({**previous, "state": "not_found", "missing_from_github": True})
-        else:
-            item = issue_record(previous["repo"], current, now)
-            item["missing_from_github"] = False
-            item["lifecycle_exclusion_reasons"] = exclusion_reasons(item)
-            refreshed.append(item)
+    """Refresh known issues using batched alias queries instead of one call each."""
+    refreshed: list[dict[str, Any]] = []
+    for repo, numbers in _group_existing_issues(existing).items():
+        owner, name = repo.split("/", 1)
+        ordered = sorted(numbers)
+        for start in range(0, len(ordered), REFRESH_BATCH_SIZE):
+            chunk = ordered[start:start + REFRESH_BATCH_SIZE]
+            data = graphql(token, _refresh_query(chunk), {"owner": owner, "name": name})
+            repository = data.get("repository")
+            if repository is None:
+                raise GitHubAPIError(f"Repository not accessible or not found: {repo}")
+            for number in chunk:
+                previous = numbers[number]
+                current = repository.get(f"issue_{number}")
+                if current is None:
+                    refreshed.append(
+                        {**previous, "state": "not_found", "missing_from_github": True}
+                    )
+                    continue
+                _ensure_complete_metadata(current, repo)
+                item = issue_record(repo, current, now)
+                item["missing_from_github"] = False
+                item["lifecycle_exclusion_reasons"] = exclusion_reasons(item)
+                refreshed.append(item)
     return refreshed
 
 
@@ -296,6 +411,10 @@ def main() -> int:
             print("No repositories configured; discovery is a safe no-op.")
             return 0
 
+        token = os.environ.get("GITHUB_TOKEN")
+        if not token:
+            raise ValueError("GITHUB_TOKEN is required")
+
         classification_config = load_classification_config(args.config)
         classifier = (
             create_classifier(
@@ -304,9 +423,6 @@ def main() -> int:
             if classification_config["enabled"] else None
         )
 
-        token = os.environ.get("GITHUB_TOKEN")
-        if not token:
-            raise ValueError("GITHUB_TOKEN is required")
         eligible, excluded = [], []
         for repo in repositories:
             print(f"Discovering {repo} ({args.mode})")
@@ -325,7 +441,17 @@ def main() -> int:
         if args.existing_issues and args.existing_issues.exists():
             loaded = json.loads(args.existing_issues.read_text(encoding="utf-8"))
             existing = loaded.get("issues", loaded) if isinstance(loaded, dict) else loaded
-        refreshed = refresh_existing_issues(token, existing, now) if existing else []
+            if not isinstance(existing, list):
+                raise ValueError("--existing-issues must contain a list of issues")
+        # Issues discovered in this run are already current; refreshing them again
+        # would duplicate entries in the output.
+        discovered_ids = {issue["issue_id"] for issue in eligible}
+        pending = [
+            item for item in existing
+            if not isinstance(item, dict)
+            or f"{item.get('repo')}#{item.get('number')}" not in discovered_ids
+        ]
+        refreshed = refresh_existing_issues(token, pending, now) if pending else []
         write_output(args.output, {
             "schema_version": 1, "generated_at": now.isoformat(),
             "discovery_mode": args.mode, "repositories_scanned": repositories,
@@ -335,6 +461,8 @@ def main() -> int:
                 "Optional one-shot classification runs only after deterministic hard filters.",
                 "Classifier output is advisory and never changes deterministic eligibility.",
                 "Existing issue refresh accepts --existing-issues; Phase 4 will connect persisted dashboard state.",
+                "Transient GitHub failures (429/5xx and rate-limit errors) are retried with backoff.",
+                "Existing issues already discovered in this run are refreshed once, not duplicated.",
             ],
         })
         print(f"Completed: {len(eligible)} eligible, {len(excluded)} excluded, "

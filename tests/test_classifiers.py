@@ -1,9 +1,12 @@
+import importlib.util
 import unittest
 from unittest.mock import patch
 
 from classifiers import create_classifier, register_classifier
 from classifiers.base import ClassificationResult
 from scan import annotate_classification
+
+HAS_TYPESAFE_SDK = importlib.util.find_spec("typesafe_sdk") is not None
 
 
 class FakeClassifier:
@@ -31,6 +34,12 @@ class ClassifierAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown classifier provider"):
             create_classifier("missing_provider")
 
+    @unittest.skipIf(HAS_TYPESAFE_SDK, "optional typesafe-sdk is installed")
+    def test_missing_provider_sdk_fails_with_install_hint(self):
+        with self.assertRaisesRegex(ValueError, "requirements-classifier.txt"):
+            create_classifier("typesafe_jev")
+
+    @unittest.skipUnless(HAS_TYPESAFE_SDK, "optional typesafe-sdk is not installed")
     def test_jev_adapter_maps_typed_choice(self):
         from classifiers.typesafe_jev import TypeSafeJevClassifier
 

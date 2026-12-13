@@ -1,0 +1,4 @@
+# Optional classifier SDK. Discovery and the deterministic filters do not need it.
+# Install only when enabling a classifier provider, for example:
+#   pip install -r requirements-classifier.txt
+typesafe-sdk==0.7.6
