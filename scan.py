@@ -153,6 +153,13 @@ def graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]
     raise GitHubAPIError(last_error)
 
 
+def _repository_name(entry: Any) -> Any:
+    """Accept either 'owner/name' or a mapping with a 'repo' key."""
+    if isinstance(entry, dict):
+        return entry.get("repo")
+    return entry
+
+
 def load_config(path: Path) -> list[str]:
     if not path.is_file():
         raise ValueError(f"Repository configuration not found: {path}")
@@ -160,18 +167,19 @@ def load_config(path: Path) -> list[str]:
     repositories = config.get("repositories")
     if not isinstance(repositories, list):
         raise ValueError("config/repos.yaml must contain a 'repositories' list")
+    names = [_repository_name(entry) for entry in repositories]
     invalid = [
-        repo for repo in repositories
-        if not isinstance(repo, str) or repo.count("/") != 1
+        name for name in names
+        if not isinstance(name, str) or name.count("/") != 1
     ]
     if invalid:
         raise ValueError(
             "Each repository must use owner/name format; invalid: "
-            + ", ".join(repr(repo) for repo in invalid)
+            + ", ".join(repr(name) for name in invalid)
         )
-    if len(set(repositories)) != len(repositories):
+    if len(set(names)) != len(names):
         raise ValueError("Repository configuration contains duplicates")
-    return repositories
+    return names
 
 
 def load_classification_config(path: Path) -> dict[str, Any]:

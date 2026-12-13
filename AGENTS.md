@@ -4,16 +4,19 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 
 ## Current state
 
-- `main`: Phase 1 only (bootstrap workflow).
-- `feature/phase-2-discovery` (PR #2): scanner, filters, optional classifier, tests. Local fix commit `e84587a` may be unpushed.
-- `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed.
+- Phase 1 and Phase 2 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, CI).
+- Phase 3 (LLM scoring) lives on `feature/phase-3-scoring`: `scoring/`, `score.py`, tests.
+- `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed. Repo entries may carry a `description` used as scoring context.
+- Phase 4 (consolidation, `docs/data.json`, GitHub Pages state) is not started. Persistence approach is still undecided.
 
 ## Layout
 
 - `scan.py` — GraphQL discovery, deterministic filters, batched lifecycle refresh, CLI.
-- `classifiers/` — `OneShotClassifier` protocol, registry, optional Jev adapter.
-- `config/repos.yaml` — watchlist and `classification` settings.
-- `tests/` — `unittest` suites for filters, retries, refresh, classifier contract.
+- `classifiers/` — `OneShotClassifier` protocol, registry, optional Jev adapter (advisory, dormant).
+- `scoring/` — `IssueScorer` protocol, registry, rubric/prompt, validation, pipeline, fake and OpenAI-compatible scorers.
+- `score.py` — CLI: `build/discovery.json` → `build/scores.json`.
+- `config/repos.yaml` — watchlist, `classification` and `scoring` settings.
+- `tests/` — `unittest` suites for filters, retries, refresh, classifier contract, scoring.
 - `.github/workflows/crumb-radar.yml` — tests on PR/push, discovery on schedule/dispatch.
 
 ## Commands
@@ -22,7 +25,9 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 export GITHUB_TOKEN=...
-python scan.py --mode recent      # or --mode all
+python scan.py --mode recent                 # or --mode all
+python score.py --provider fake              # scoring without network
+python score.py --provider openai_compatible # needs CRUMB_SCORER_API_KEY
 python -m unittest discover -s tests -v
 ```
 
@@ -34,6 +39,7 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Keep provider SDKs optional and lazily imported.
 - Deterministic filters decide eligibility; classifier and LLM scores are advisory annotations.
 - Fail open on provider errors; never drop an issue because a model failed.
+- Total score is computed in code (`3.5B + 2.5A + 2W + 2M`), never trusted from the model.
 - Do not commit `build/` output or generated `docs/data.json`.
 - Keep the project small — scope creep is the main risk.
 
@@ -41,4 +47,5 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 
 - Exact repo slugs (including whether llm-d KV Cache / Router are one repo).
 - Availability of the `typesafe-sdk` package.
-- Phase 3 contract: model, prompt, score schema, thresholds, caching.
+- Which scoring model/provider to standardize on, and the labeled eval set for calibrating the 75 / 6 thresholds.
+- Phase 4 persistence: Actions cache + artifact-based Pages deploy vs committing `docs/data.json`.

@@ -2,6 +2,14 @@
 # TODO: Select and confirm the final repository list before enabling discovery.
 # Keep this list empty until that decision is made; an accidental run must not
 # silently scan the provisional repositories from the project notes.
+#
+# Entries are either a plain "owner/name" string or a mapping with an optional
+# description used as context by the Phase 3 scorer:
+#
+# repositories:
+#   - owner/name
+#   - repo: owner/other
+#     description: One line on what the project does and why it matters.
 repositories: []
 
 # Optional semantic noise annotation after deterministic hard filters.
@@ -11,3 +19,18 @@ classification:
   provider: typesafe_jev
   options:
     model: jev-latest
+
+# Optional LLM scoring for eligible issues (Phase 3).
+# Disabled by default; run with --provider fake or openai_compatible to try it.
+# Default model: gpt-4.1-mini (good JSON compliance, low cost).
+# Alternatives: any OpenAI-compatible endpoint, e.g.
+#   Gemini 2.5 Flash: base_url https://generativelanguage.googleapis.com/v1beta/openai/
+#   Claude:           base_url https://api.anthropic.com/v1
+scoring:
+  enabled: false
+  provider: openai_compatible
+  options:
+    model: gpt-4.1-mini
+    base_url: https://api.openai.com/v1
+    max_body_chars: 6000
+    timeout_seconds: 60
