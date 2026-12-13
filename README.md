@@ -124,10 +124,28 @@ python consolidate.py \
 
 Persistence in CI: the state file is restored from the Actions cache (`state-` prefix), falls back to the deployed `state.json`, then starts empty on bootstrap. Updated state is saved back under `state-${{ github.run_id }}`. Nothing generated is committed.
 
+### Phase 5: dashboard
+
+The dashboard is static vanilla HTML, CSS and JavaScript in `docs/`:
+
+- `docs/index.html` — shell and table layout (based on `design/dashboard-palette-v3.html`).
+- `docs/styles.css` — dark signal palette, score tiers, expandable detail styling.
+- `docs/app.js` — reads `docs/data.json`, ranks, filters, sorts and paginates client-side (10 rows per page).
+
+Behavior:
+
+- Ranked list with issue, repo, score, War Dogs, status, GPU flag and last-seen time.
+- Score color tiers: 90+ mint, 80–89 blue, 75–79 amber, below 75 muted.
+- Issue titles and repo names link to GitHub (no underline); clicking elsewhere in a row expands the evidence panel.
+- The expandable panel shows the `why_crumb` summary, all four dimension scores with rationales and quoted evidence, effort with its definition, GPU notes, dates, red flags and a direct issue link.
+- Search, repo/status/effort/GPU filters and column sorting run entirely in the browser. The result count appears next to the section title.
+
+Deployment: the workflow copies `state.json` to `docs/state.json`, uploads `docs/` as the Pages artifact and deploys it with `actions/deploy-pages`. Generated files (`state.json`, `docs/data.json`, `docs/state.json`) stay gitignored. To enable hosting, set **Settings → Pages → Source** to **GitHub Actions** once.
+
 ### Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-CI runs the unit tests on every push to `main` and on pull requests that touch the scanner, classifiers, config, tests, or dependency files. Scheduled and manually dispatched runs additionally execute discovery and upload the JSON artifact. The optional classifier SDK is installed only when `TYPESAFE_API_KEY` is configured.
+CI runs the unit tests on every push to `main` and on pull requests that touch the scanner, classifiers, config, docs, tests, or dependency files. Scheduled and manually dispatched runs additionally execute discovery, consolidate state and deploy the dashboard to GitHub Pages. The optional classifier SDK is installed only when `TYPESAFE_API_KEY` is configured.

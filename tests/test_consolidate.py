@@ -220,6 +220,37 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("fingerprint", dashboard["issues"][0])
         self.assertNotIn("signals", dashboard["issues"][0])
 
+    def test_dashboard_exposes_fields_used_by_ui(self):
+        record = consolidate._new_record(make_issue("acme/project#4"), NOW.isoformat())
+        record.update(
+            {
+                "surfaced": True,
+                "total": 82.0,
+                "scores": {
+                    "backend_fit": {"score": 8, "rationale": "r", "evidence": ["e"]},
+                    "actionability": {"score": 7, "rationale": "r", "evidence": []},
+                    "war_dogs": {"score": 9, "rationale": "r", "evidence": []},
+                    "mergeability": {"score": 8, "rationale": "r", "evidence": []},
+                },
+                "effort": "systems",
+                "why_crumb": "why",
+                "needs_gpu": False,
+                "gpu_notes": "",
+                "red_flags": [],
+            }
+        )
+        item = build_dashboard({"x": record}, NOW)["issues"][0]
+        for key in (
+            "issue_id", "repo", "number", "title", "url", "status", "total",
+            "scores", "effort", "why_crumb", "needs_gpu", "gpu_notes",
+            "red_flags", "first_seen", "last_seen", "closed_at",
+        ):
+            self.assertIn(key, item)
+        for dimension in ("backend_fit", "actionability", "war_dogs", "mergeability"):
+            self.assertEqual(
+                set(item["scores"][dimension]), {"score", "rationale", "evidence"}
+            )
+
 
 class CapTests(unittest.TestCase):
     def test_cap_evicts_terminal_issues_first(self):

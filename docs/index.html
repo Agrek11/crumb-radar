@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrumbRadar — Signal</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="logo">⌁</div>
+        <div>CRUMBRADAR<small>WAR DOGS / OSS SIGNAL</small></div>
+      </div>
+      <div class="status" id="signal">
+        <i class="dot"></i><span id="statusText">Loading</span>
+      </div>
+    </header>
+
+    <section class="intro">
+      <div>
+        <div class="kicker">Your daily signal</div>
+        <h1>Find the cracks others miss.</h1>
+        <p>Only the issues worth your engineering time. No noise.</p>
+      </div>
+    </section>
+
+    <section class="overview">
+      <div class="metric primary"><b id="qualified">—</b><span>Qualified issues</span></div>
+      <div class="metric"><b id="repos">—</b><span>Repos watched</span></div>
+      <div class="metric"><b id="fresh">—</b><span>New this week</span></div>
+      <div class="metric-note">Last scan <strong id="lastScan">—</strong></div>
+    </section>
+
+    <div class="section-head">
+      <h2>Crumbs <span class="count-inline" id="count"></span></h2>
+      <span id="sortNote">Sorted by score ↓</span>
+    </div>
+
+    <section class="board">
+      <div class="tools">
+        <div class="filters">
+          <input class="search" id="q" type="search" placeholder="Search issue or repo…" aria-label="Search issues">
+          <select id="repo" aria-label="Filter by repository"><option value="">All repos</option></select>
+          <select id="status" aria-label="Filter by status"><option value="">Any status</option></select>
+          <select id="effort" aria-label="Filter by effort">
+            <option value="">Any effort</option>
+            <option value="warm-up">warm-up</option>
+            <option value="systems">systems</option>
+            <option value="skip">skip</option>
+          </select>
+          <select id="gpu" aria-label="Filter by GPU requirement">
+            <option value="">GPU: any</option>
+            <option value="yes">Required</option>
+            <option value="no">Not required</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-k="rank" tabindex="0">#</th>
+              <th data-k="title" tabindex="0">Issue</th>
+              <th data-k="repo" tabindex="0">Repo</th>
+              <th data-k="score" tabindex="0">Score</th>
+              <th data-k="war" tabindex="0">War Dogs</th>
+              <th data-k="status" tabindex="0">Status</th>
+              <th data-k="gpu" tabindex="0">GPU</th>
+              <th data-k="last" tabindex="0">Last seen</th>
+              <th aria-label="Expand"></th>
+            </tr>
+          </thead>
+          <tbody id="rows">
+            <tr><td colspan="9" class="empty">Loading signal…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="bottom">
+        <span>Click a row for evidence. Open GitHub for the full issue.</span>
+        <div class="pages">
+          <button id="prev" type="button" aria-label="Previous page">←</button>
+          <span id="page">1 / 1</span>
+          <button id="next" type="button" aria-label="Next page">→</button>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

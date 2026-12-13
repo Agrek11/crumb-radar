@@ -4,9 +4,8 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 
 ## Current state
 
-- Phases 1–3 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, CI).
-- Phase 4 lives on `feature/phase-4-consolidation`: `consolidate.py`, durable `state.json`, generated `docs/data.json`.
-- Pages deployment and the dashboard itself are Phase 5. Until then `docs/data.json` is uploaded as a run artifact.
+- Phases 1–4 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, consolidation, CI).
+- Phase 5 lives on `feature/phase-5-dashboard`: static dashboard in `docs/`, GitHub Pages deploy from the workflow, `docs/state.json` fallback.
 - `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed. Repo entries may carry a `description` used as scoring context.
 
 ## Layout
@@ -16,6 +15,8 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 - `scoring/` — `IssueScorer` protocol, registry, rubric/prompt, validation, pipeline, fake and OpenAI-compatible scorers.
 - `score.py` — CLI: `build/discovery.json` → `build/scores.json`, reusing prior scores from state.
 - `consolidate.py` — merge scores + discovery into `state.json` and `docs/data.json`.
+- `docs/` — static dashboard (`index.html`, `styles.css`, `app.js`) reading `data.json`.
+- `design/` — dashboard design references, not deployed.
 - `config/repos.yaml` — watchlist, `classification` and `scoring` settings.
 - `tests/` — `unittest` suites for filters, retries, refresh, classifier contract, scoring, consolidation.
 - `.github/workflows/crumb-radar.yml` — tests on PR/push; state restore, discovery, scoring, consolidation on schedule/dispatch.
@@ -42,7 +43,7 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Deterministic filters decide eligibility; classifier and LLM scores are advisory annotations.
 - Fail open on provider errors; never drop an issue because a model failed.
 - Total score is computed in code (`3.5B + 2.5A + 2W + 2M`), never trusted from the model.
-- Do not commit `build/` output, `state.json`, or generated `docs/data.json`.
+- Do not commit `build/` output, `state.json`, `docs/data.json`, or `docs/state.json`.
 - State is pipeline memory; `data.json` is the dashboard view. Both regenerated each run.
 - Keep the project small — scope creep is the main risk.
 
@@ -51,4 +52,4 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Exact repo slugs (including whether llm-d KV Cache / Router are one repo).
 - Availability of the `typesafe-sdk` package.
 - Which scoring model/provider to standardize on, and the labeled eval set for calibrating the 75 / 6 thresholds.
-- Phase 5: dashboard layout, pagination/sorting/filtering UI, and enabling artifact-based Pages deployment.
+- Phase 5 dashboard polish after first real data run.
