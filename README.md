@@ -32,6 +32,8 @@ python scan.py --mode all
 - `all`: all open issues, regardless of age.
 - Output: `build/discovery.json` (generated and not committed).
 
+Transient GitHub failures (`429`/`5xx` responses and `RATE_LIMITED`/`SECONDARY_RATE_LIMIT` errors) are retried up to 4 attempts with exponential backoff, honouring `Retry-After` and `X-RateLimit-Reset` when GitHub sends them.
+
 ### Deterministic rubric
 
 Hard exclusions:
@@ -64,14 +66,24 @@ classification:
     model: jev-latest
 ```
 
-Set `TYPESAFE_API_KEY` in the environment (or as a GitHub Actions secret). Results are advisory annotations (`relevant`, `noise`, or `uncertain`); they do not change deterministic eligibility. Provider errors are recorded and fail open, retaining the issue. The SDK is pinned in `requirements.txt`.
+Set `TYPESAFE_API_KEY` in the environment (or as a GitHub Actions secret). Results are advisory annotations (`relevant`, `noise`, or `uncertain`); they do not change deterministic eligibility. Provider errors are recorded and fail open, retaining the issue.
+
+The provider SDK is optional and is not installed with `requirements.txt`, so discovery runs without it. Install the pinned SDK only when enabling Jev:
+
+```bash
+python -m pip install -r requirements-classifier.txt
+```
+
+The adapter is imported lazily, so a missing SDK produces a clear error instead of breaking discovery.
 
 ### Existing issue refresh
 
-The scanner exposes an optional `--existing-issues` input for lifecycle refresh. Phase 4 will connect this to persisted dashboard state. Until then, a normal Phase 2 run has no prior dashboard dataset to refresh.
+The scanner exposes an optional `--existing-issues` input for lifecycle refresh. Phase 4 will connect this to persisted dashboard state. Until then, a normal Phase 2 run has no prior dashboard dataset to refresh. Known issues are refreshed with batched GraphQL alias queries, duplicates are collapsed, and issues already discovered in the same run are not refreshed twice.
 
 ### Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+CI runs the unit tests on every push to `main` and on pull requests that touch the scanner, classifiers, config, tests, or dependency files. Scheduled and manually dispatched runs additionally execute discovery and upload the JSON artifact. The optional classifier SDK is installed only when `TYPESAFE_API_KEY` is configured.

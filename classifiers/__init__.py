@@ -32,7 +32,14 @@ def create_classifier(provider: str, options: dict[str, Any] | None = None) -> O
 def _create_typesafe_jev(**options: Any) -> OneShotClassifier:
     # Keep provider-specific SDK imports lazy so disabled adapters add no runtime
     # coupling to the scanner. A new provider follows this same factory pattern.
-    from classifiers.typesafe_jev import TypeSafeJevClassifier
+    try:
+        from classifiers.typesafe_jev import TypeSafeJevClassifier
+    except ImportError as exc:
+        raise ValueError(
+            "The 'typesafe_jev' classifier requires its optional provider SDK; "
+            "install it with 'pip install -r requirements-classifier.txt' "
+            f"({exc})"
+        ) from exc
 
     return TypeSafeJevClassifier(**options)
 
