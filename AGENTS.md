@@ -4,8 +4,8 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 
 ## Current state
 
-- Phases 1–4 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, consolidation, CI).
-- Phase 5 lives on `feature/phase-5-dashboard`: static dashboard in `docs/`, GitHub Pages deploy from the workflow, `docs/state.json` fallback.
+- Phases 1–5 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, consolidation, dashboard, Pages deployment).
+- The dashboard deploys to `https://agrek11.github.io/crumb-radar/` from the Actions artifact; `docs/state.json` is published as the state restore fallback.
 - `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed. Repo entries may carry a `description` used as scoring context.
 
 ## Layout

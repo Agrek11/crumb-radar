@@ -78,7 +78,7 @@ The adapter is imported lazily, so a missing SDK produces a clear error instead 
 
 ### Existing issue refresh
 
-The scanner exposes an optional `--existing-issues` input for lifecycle refresh. Phase 4 will connect this to persisted dashboard state. Until then, a normal Phase 2 run has no prior dashboard dataset to refresh. Known issues are refreshed with batched GraphQL alias queries, duplicates are collapsed, and issues already discovered in the same run are not refreshed twice.
+The scanner exposes an optional `--existing-issues` input for lifecycle refresh. In the pipeline, `consolidate.py` persists state across runs so the next scan refreshes known issues with batched GraphQL alias queries; duplicates are collapsed, and issues already discovered in the same run are not refreshed twice.
 
 ### Phase 3: scoring
 
@@ -140,7 +140,7 @@ Behavior:
 - The expandable panel shows the `why_crumb` summary, all four dimension scores with rationales and quoted evidence, effort with its definition, GPU notes, dates, red flags and a direct issue link.
 - Search, repo/status/effort/GPU filters and column sorting run entirely in the browser. The result count appears next to the section title.
 
-Deployment: the workflow copies `state.json` to `docs/state.json`, uploads `docs/` as the Pages artifact and deploys it with `actions/deploy-pages`. Generated files (`state.json`, `docs/data.json`, `docs/state.json`) stay gitignored. To enable hosting, set **Settings → Pages → Source** to **GitHub Actions** once.
+Deployment: the workflow copies `state.json` to `docs/state.json`, uploads `docs/` as the Pages artifact and deploys it with `actions/deploy-pages`. Generated files (`state.json`, `docs/data.json`, `docs/state.json`) stay gitignored. Pages is enabled with **Settings → Pages → Source: GitHub Actions**, and each scan deploys the latest build to `https://agrek11.github.io/crumb-radar/`.
 
 ### Tests
 

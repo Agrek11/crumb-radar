@@ -10,7 +10,7 @@
 | 2 | Discovery & filtering | GitHub GraphQL, seven-repo watchlist, recent/all discovery modes, deterministic filters, existing issue lifecycle refresh, pluggable Jev classifier | Merged |
 | 3 | LLM scoring | Weighted 4-dimension rubric, strict JSON output, evidence-based scoring, effort tiers, GPU requirement and red flags | Merged |
 | 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | Merged |
-| 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | In review |
+| 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | Merged |
 
 ## Phase details
 
@@ -75,7 +75,7 @@ Exact `owner/name` slugs still need confirming before `config/repos.yaml` can be
 
 ## Next step
 
-Enable GitHub Pages (Settings → Pages → Source: GitHub Actions), confirm the seven repository slugs, then run a manual scan to populate the dashboard.
+Confirm the seven repository slugs, then run a manual scan to populate the dashboard.
 
 ## Guiding principle
 
