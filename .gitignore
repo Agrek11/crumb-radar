@@ -37,3 +37,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Generated pipeline state and dashboard data
+state.json
+docs/data.json

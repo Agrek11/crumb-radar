@@ -4,20 +4,21 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 
 ## Current state
 
-- Phase 1 and Phase 2 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, CI).
-- Phase 3 (LLM scoring) lives on `feature/phase-3-scoring`: `scoring/`, `score.py`, tests.
+- Phases 1–3 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, CI).
+- Phase 4 lives on `feature/phase-4-consolidation`: `consolidate.py`, durable `state.json`, generated `docs/data.json`.
+- Pages deployment and the dashboard itself are Phase 5. Until then `docs/data.json` is uploaded as a run artifact.
 - `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed. Repo entries may carry a `description` used as scoring context.
-- Phase 4 (consolidation, `docs/data.json`, GitHub Pages state) is not started. Persistence approach is still undecided.
 
 ## Layout
 
 - `scan.py` — GraphQL discovery, deterministic filters, batched lifecycle refresh, CLI.
 - `classifiers/` — `OneShotClassifier` protocol, registry, optional Jev adapter (advisory, dormant).
 - `scoring/` — `IssueScorer` protocol, registry, rubric/prompt, validation, pipeline, fake and OpenAI-compatible scorers.
-- `score.py` — CLI: `build/discovery.json` → `build/scores.json`.
+- `score.py` — CLI: `build/discovery.json` → `build/scores.json`, reusing prior scores from state.
+- `consolidate.py` — merge scores + discovery into `state.json` and `docs/data.json`.
 - `config/repos.yaml` — watchlist, `classification` and `scoring` settings.
-- `tests/` — `unittest` suites for filters, retries, refresh, classifier contract, scoring.
-- `.github/workflows/crumb-radar.yml` — tests on PR/push, discovery on schedule/dispatch.
+- `tests/` — `unittest` suites for filters, retries, refresh, classifier contract, scoring, consolidation.
+- `.github/workflows/crumb-radar.yml` — tests on PR/push; state restore, discovery, scoring, consolidation on schedule/dispatch.
 
 ## Commands
 
@@ -28,6 +29,7 @@ export GITHUB_TOKEN=...
 python scan.py --mode recent                 # or --mode all
 python score.py --provider fake              # scoring without network
 python score.py --provider openai_compatible # needs CRUMB_SCORER_API_KEY
+python consolidate.py --state state.json     # writes docs/data.json
 python -m unittest discover -s tests -v
 ```
 
@@ -40,7 +42,8 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Deterministic filters decide eligibility; classifier and LLM scores are advisory annotations.
 - Fail open on provider errors; never drop an issue because a model failed.
 - Total score is computed in code (`3.5B + 2.5A + 2W + 2M`), never trusted from the model.
-- Do not commit `build/` output or generated `docs/data.json`.
+- Do not commit `build/` output, `state.json`, or generated `docs/data.json`.
+- State is pipeline memory; `data.json` is the dashboard view. Both regenerated each run.
 - Keep the project small — scope creep is the main risk.
 
 ## Open decisions
@@ -48,4 +51,4 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Exact repo slugs (including whether llm-d KV Cache / Router are one repo).
 - Availability of the `typesafe-sdk` package.
 - Which scoring model/provider to standardize on, and the labeled eval set for calibrating the 75 / 6 thresholds.
-- Phase 4 persistence: Actions cache + artifact-based Pages deploy vs committing `docs/data.json`.
+- Phase 5: dashboard layout, pagination/sorting/filtering UI, and enabling artifact-based Pages deployment.
