@@ -85,7 +85,7 @@ Each score also records:
 - `why_crumb`, `needs_gpu` (independent of effort), `gpu_notes`, and `red_flags`;
 - per-dimension rationale and verbatim evidence from the issue.
 
-Evidence is checked against the source text. Harmless model formatting drift — added punctuation, a dropped inline-code marker, or an ellipsis — is repaired to an exact source slice; paraphrases are still rejected.
+Evidence is checked against the source text. Harmless model formatting drift — added punctuation, dropped markdown or list markers, or an ellipsis — is repaired to an exact source slice; paraphrases are still rejected.
 
 Near-misses stay in state with `surfaced: false` but do not appear on the dashboard.
 

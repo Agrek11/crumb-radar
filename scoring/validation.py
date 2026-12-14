@@ -33,6 +33,7 @@ _EDGE_PUNCTUATION = " \t\r\n.,;:!?…\"'`()[]{}<>"
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MARKDOWN_FENCE = re.compile(r"^[ \t]*```[^\n]*(?:\n|$)", re.MULTILINE)
 _MARKDOWN_LIST_NUMBER = re.compile(r"^[ \t]*\d+[.)][ \t]+", re.MULTILINE)
+_INLINE_NUMBER = re.compile(r"\d+[.)][ \t]+")
 _MARKDOWN_PARENTHETICAL = re.compile(r"\([^()\n]*\)")
 _SEARCH_SKIP = frozenset("*`|~:;,._->[]()\\")
 
@@ -48,6 +49,10 @@ def _visible_with_positions(text: str) -> tuple[str, list[int]]:
             index = fence.end()
             continue
         marker = _MARKDOWN_LIST_NUMBER.match(text, index)
+        if marker:
+            index = marker.end()
+            continue
+        marker = _INLINE_NUMBER.match(text, index)
         if marker:
             index = marker.end()
             continue

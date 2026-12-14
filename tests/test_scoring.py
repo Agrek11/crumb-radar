@@ -210,6 +210,17 @@ class ScoringValidationTests(unittest.TestCase):
             ("Two things we hit:\n- Capture axes should be listed largest first",),
         )
 
+    def test_evidence_ignores_inline_numbered_list_markers(self):
+        body = ("Two questions:\n\n1. Is the fork affected by these advisories?\n"
+                "2. If so, could a patch release be cut?\n")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "Two questions: 1. Is the fork affected by these advisories?"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertIn("1. Is the fork affected", result.war_dogs.evidence[0])
+
     def test_evidence_still_rejects_paraphrase(self):
         draft = make_draft()
         draft["war_dogs"]["evidence"] = ["Memory leaks happen under heavy traffic"]
