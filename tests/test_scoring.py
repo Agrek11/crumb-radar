@@ -430,6 +430,37 @@ class NewIssueCapTests(unittest.TestCase):
         self.assertEqual(len({issue["issue_id"] for issue in capped}), 5)
 
 
+class ScoringCandidateTests(unittest.TestCase):
+    def test_scored_and_exhausted_issues_are_skipped(self):
+        issues = [
+            make_issue(issue_id="acme/project#1", number=1),
+            make_issue(issue_id="acme/project#2", number=2),
+            make_issue(issue_id="acme/project#3", number=3),
+        ]
+        state = [
+            {"issue_id": "acme/project#1", "scoring_status": "scored"},
+            {"issue_id": "acme/project#2", "scoring_status": "error",
+             "scoring_attempts": 3},
+        ]
+        candidates = score.new_scoring_candidates(issues, state, max_runs=3)
+        self.assertEqual([item["issue_id"] for item in candidates],
+                         ["acme/project#3"])
+
+    def test_failed_scores_are_prioritized(self):
+        issues = [
+            make_issue(issue_id="acme/project#1", number=1),
+            make_issue(issue_id="acme/project#2", number=2),
+        ]
+        state = [
+            {"issue_id": "acme/project#1", "scoring_status": None},
+            {"issue_id": "acme/project#2", "scoring_status": "error",
+             "scoring_attempts": 1},
+        ]
+        candidates = score.new_scoring_candidates(issues, state, max_runs=3)
+        self.assertEqual([item["issue_id"] for item in candidates],
+                         ["acme/project#2", "acme/project#1"])
+
+
 class RetryCandidateTests(unittest.TestCase):
     def test_only_open_failed_issues_below_attempt_cap_are_retried(self):
         refreshed = [
@@ -672,6 +703,38 @@ class ScoreCliTests(unittest.TestCase):
         self.assertEqual(len(results), 20)
         self.assertEqual(len({record["repo"] for record in results}), 3)
         self.assertEqual(len({record["issue_id"] for record in results}), 20)
+
+    def test_new_issue_cap_skips_already_scored_issues(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        issues = [make_issue(issue_id=f"acme/project#{n}", number=n)
+                  for n in range(1, 26)]
+        scored = {f"acme/project#{n}" for n in range(1, 6)}
+        discovery = root / "discovery.json"
+        discovery.write_text(json.dumps({"eligible_new_issues": issues}))
+        state = root / "state.json"
+        state.write_text(json.dumps({"issues": [
+            {"issue_id": issue_id, "scoring_status": "scored"}
+            for issue_id in scored
+        ]}))
+        config = root / "repos.yaml"
+        config.write_text("repositories: []\n", encoding="utf-8")
+        output = root / "scores.json"
+
+        argv = [
+            "score.py", "--provider", "fake",
+            "--input", str(discovery), "--output", str(output),
+            "--config", str(config), "--existing-state", str(state),
+        ]
+        with patch.object(sys, "argv", argv), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = score.main()
+
+        self.assertEqual(code, 0)
+        results = json.loads(output.read_text())["results"]
+        self.assertEqual(len(results), 20)
+        self.assertFalse(scored & {record["issue_id"] for record in results})
 
     def test_check_fails_fast_without_api_key(self):
         directory = tempfile.TemporaryDirectory()

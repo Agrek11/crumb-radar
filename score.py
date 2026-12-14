@@ -110,7 +110,7 @@ def load_state_records(path: Path | None) -> list[dict[str, Any]]:
 
 
 def load_state_scores(path: Path | None) -> list[dict[str, Any]]:
-    """Reuse previously scored issues from the Phase 4 state file."""
+    """Reuse previously scored issues from the persisted state file."""
     records = []
     for item in load_state_records(path):
         if item.get("scoring_status") != "scored":
@@ -122,6 +122,39 @@ def load_state_scores(path: Path | None) -> list[dict[str, Any]]:
         record["status"] = "scored"
         records.append(record)
     return records
+
+
+def _needs_scoring(record: dict[str, Any] | None, max_runs: int) -> bool:
+    """A missing record, unscored issue, or error below the attempt cap needs work."""
+    if record is None:
+        return True
+    status = record.get("scoring_status")
+    if status == "scored":
+        return False
+    if status == "error":
+        return max_runs > 0 and int(record.get("scoring_attempts") or 0) < max_runs
+    return True
+
+
+def new_scoring_candidates(
+    issues: list[dict[str, Any]],
+    state_records: list[dict[str, Any]],
+    *,
+    max_runs: int,
+) -> list[dict[str, Any]]:
+    """Eligible issues that still need a score, with failed scores first."""
+    known = {str(item["issue_id"]): item for item in state_records}
+    candidates = [
+        issue for issue in issues
+        if isinstance(issue, dict)
+        and issue.get("issue_id")
+        and _needs_scoring(known.get(str(issue["issue_id"])), max_runs)
+    ]
+    candidates.sort(
+        key=lambda item: known.get(str(item["issue_id"]), {}).get("scoring_status")
+        != "error"
+    )
+    return candidates
 
 
 def retry_candidates(
@@ -144,9 +177,7 @@ def retry_candidates(
         record = known.get(issue_id)
         if record is None or issue_id in seen:
             continue
-        if record.get("scoring_status") == "scored":
-            continue
-        if int(record.get("scoring_attempts") or 0) >= max_runs:
+        if not _needs_scoring(record, max_runs):
             continue
         if str(issue.get("state") or "open").lower() != "open":
             continue
@@ -266,6 +297,12 @@ def main() -> int:
         issues = discovery.get("eligible_new_issues") if isinstance(discovery, dict) else None
         if not isinstance(issues, list):
             raise ValueError("Discovery input has no 'eligible_new_issues' list")
+        state_records = load_state_records(args.existing_state)
+        issues = new_scoring_candidates(
+            issues,
+            state_records,
+            max_runs=settings["max_retry_runs"],
+        )
         if args.limit is not None:
             issues = issues[:max(args.limit, 0)]
         deferred = 0
@@ -274,7 +311,6 @@ def main() -> int:
             deferred = len(issues) - cap
             issues = cap_new_issues(issues, cap)
 
-        state_records = load_state_records(args.existing_state)
         retries = retry_candidates(
             discovery,
             state_records,
@@ -311,9 +347,9 @@ def main() -> int:
             "results": results,
             "notes": [
                 "Scores are advisory; deterministic eligibility is unchanged.",
-                "Only newly discovered eligible issues and pending retries are scored.",
+                "Only unscored eligible issues and pending retries are sent to the model.",
                 "New issues are capped by scoring.max_new_issues_per_run; overflow is deferred.",
-                "Unchanged scored issues are reused from the existing scores file.",
+                "Issues already scored with the current fingerprint are skipped before the cap.",
                 "Failed scoring is recorded as status 'error' and never drops an issue.",
                 "Failed issues are retried on later runs up to scoring.max_retry_runs.",
             ],
