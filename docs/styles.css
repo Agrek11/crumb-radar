@@ -48,6 +48,7 @@ a { color: inherit; text-decoration: none; }
 .metric b { font-size: 22px; letter-spacing: -.04em; }
 .metric span { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .11em; margin-top: 2px; }
 .metric.primary b { color: var(--accent); }
+.metric b.warn { color: var(--amber); }
 .metric-note { margin-left: auto; color: var(--muted); font-size: 11px; }
 .metric-note strong { color: var(--text); font-weight: 600; }
 

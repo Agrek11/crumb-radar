@@ -5,6 +5,7 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 ## Current state
 
 - Phases 1–5 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, consolidation, dashboard, Pages deployment).
+- Phase 6 lives on `feature/phase-6-scoring-resilience`: scoring preflight, bounded pending-score retries, awaiting-score metric.
 - The dashboard deploys to `https://agrek11.github.io/crumb-radar/` from the Actions artifact; `docs/state.json` is published as the state restore fallback.
 - `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed. Repo entries may carry a `description` used as scoring context.
 
@@ -29,6 +30,7 @@ pip install -r requirements.txt
 export GITHUB_TOKEN=...
 python scan.py --mode recent                 # or --mode all
 python score.py --provider fake              # scoring without network
+python score.py --check                      # preflight config/key/endpoint
 python score.py --provider openai_compatible # needs CRUMB_SCORER_API_KEY
 python consolidate.py --state state.json     # writes docs/data.json
 python -m unittest discover -s tests -v
@@ -42,6 +44,7 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Keep provider SDKs optional and lazily imported.
 - Deterministic filters decide eligibility; classifier and LLM scores are advisory annotations.
 - Fail open on provider errors; never drop an issue because a model failed.
+- Failed scores are retried on later runs from refreshed bodies, bounded by `scoring.max_retry_runs` and `scoring.max_retry_issues_per_run`.
 - Total score is computed in code (`3.5B + 2.5A + 2W + 2M`), never trusted from the model.
 - Do not commit `build/` output, `state.json`, `docs/data.json`, or `docs/state.json`.
 - State is pipeline memory; `data.json` is the dashboard view. Both regenerated each run.

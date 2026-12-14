@@ -143,6 +143,31 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(state["issues"][0]["status"], "open")
         self.assertIsNone(state["issues"][0]["closed_at"])
 
+    def test_refresh_attaches_retried_score(self):
+        tracked = consolidate._new_record(make_issue(), "2026-01-01T00:00:00+00:00")
+        tracked.update({"status": "open", "scoring_status": "error", "scoring_attempts": 1})
+        discovery = {"refreshed_existing_issues": [make_issue()]}
+        scores = {"results": [make_score()]}
+        state, dashboard = merge_records(discovery, scores, make_state(tracked), now=NOW)
+        record = state["issues"][0]
+        self.assertEqual(record["scoring_status"], "scored")
+        self.assertEqual(record["total"], 80.0)
+        self.assertNotIn("scoring_attempts", record)
+        self.assertEqual(dashboard["pending"], 0)
+
+    def test_failed_retry_increments_attempts(self):
+        tracked = consolidate._new_record(make_issue(), "2026-01-01T00:00:00+00:00")
+        tracked.update({"status": "open", "scoring_status": "error", "scoring_attempts": 1})
+        discovery = {"refreshed_existing_issues": [make_issue()]}
+        scores = {"results": [{
+            "issue_id": "acme/project#1", "status": "error", "error": "rate limited",
+        }]}
+        state, _ = merge_records(discovery, scores, make_state(tracked), now=NOW)
+        record = state["issues"][0]
+        self.assertEqual(record["scoring_status"], "error")
+        self.assertEqual(record["scoring_attempts"], 2)
+        self.assertEqual(record["scoring_error"], "rate limited")
+
     def test_exclusion_updates_only_tracked_issues(self):
         tracked = consolidate._new_record(make_issue(), "2026-01-01T00:00:00+00:00")
         discovery = {
@@ -220,6 +245,16 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("fingerprint", dashboard["issues"][0])
         self.assertNotIn("signals", dashboard["issues"][0])
 
+    def test_dashboard_counts_pending_open_issues(self):
+        pending = consolidate._new_record(make_issue("acme/project#5"), NOW.isoformat())
+        pending["scoring_status"] = "error"
+        pending["scoring_attempts"] = 1
+        surfaced = consolidate._new_record(make_issue("acme/project#6"), NOW.isoformat())
+        surfaced.update({"surfaced": True, "scoring_status": "scored", "total": 80.0})
+        dashboard = build_dashboard({"a": pending, "b": surfaced}, NOW)
+        self.assertEqual(dashboard["pending"], 1)
+        self.assertEqual(dashboard["count"], 1)
+
     def test_dashboard_exposes_fields_used_by_ui(self):
         record = consolidate._new_record(make_issue("acme/project#4"), NOW.isoformat())
         record.update(
@@ -239,7 +274,9 @@ class DashboardTests(unittest.TestCase):
                 "red_flags": [],
             }
         )
-        item = build_dashboard({"x": record}, NOW)["issues"][0]
+        dashboard = build_dashboard({"x": record}, NOW)
+        item = dashboard["issues"][0]
+        self.assertIn("pending", dashboard)
         for key in (
             "issue_id", "repo", "number", "title", "url", "status", "total",
             "scores", "effort", "why_crumb", "needs_gpu", "gpu_notes",

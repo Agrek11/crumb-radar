@@ -43,6 +43,37 @@ class OpenAICompatibleScorer:
         self.api_key = api_key
         self.json_mode = bool(json_mode)
 
+    def check(self) -> None:
+        """Verify endpoint reachability and credentials without spending tokens."""
+        request = urllib.request.Request(
+            f"{self.base_url}/models",
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Accept": "application/json",
+                "User-Agent": "crumb-radar",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=min(self.timeout_seconds, 15)
+            ) as response:
+                response.read(1)
+        except urllib.error.HTTPError as exc:
+            # Not every OpenAI-compatible gateway exposes /models.
+            if exc.code in (404, 405):
+                return
+            if exc.code in (401, 403):
+                raise ScoringError(
+                    f"Scoring credentials were rejected by {self.base_url} "
+                    f"(HTTP {exc.code})"
+                ) from exc
+            raise ScoringError(
+                f"Scoring endpoint preflight failed: HTTP {exc.code} from {self.base_url}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise ScoringError(f"Scoring endpoint is unreachable: {exc}") from exc
+
     def score(self, issue: dict[str, Any]) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.model,

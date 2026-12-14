@@ -26,6 +26,8 @@ classification:
 # Alternatives: any OpenAI-compatible endpoint, e.g.
 #   Gemini 2.5 Flash: base_url https://generativelanguage.googleapis.com/v1beta/openai/
 #   Claude:           base_url https://api.anthropic.com/v1
+#   OpenRouter free:  base_url https://openrouter.ai/api/v1
+#                     model google/gemma-4-31b-it:free (rate-limited, lower quality)
 scoring:
   enabled: false
   provider: openai_compatible
@@ -34,3 +36,7 @@ scoring:
     base_url: https://api.openai.com/v1
     max_body_chars: 6000
     timeout_seconds: 60
+  # Retry issues whose earlier scoring failed. Bodies come from the next
+  # discovery refresh, so no extra GitHub calls are needed.
+  max_retry_issues_per_run: 10
+  max_retry_runs: 3
