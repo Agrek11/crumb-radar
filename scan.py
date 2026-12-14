@@ -41,7 +41,7 @@ ISSUE_FIELDS = """
   labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
   closedByPullRequestsReferences(first: 100) {
     nodes { number url state mergedAt }
-    pageInfo { hasNextPage }
+    pageInfo { hasNextPage endCursor }
   }
   timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
     nodes {
@@ -50,7 +50,7 @@ ISSUE_FIELDS = """
         source { ... on PullRequest { number url state mergedAt } }
       }
     }
-    pageInfo { hasNextPage }
+    pageInfo { hasNextPage endCursor }
   }
 """
 
