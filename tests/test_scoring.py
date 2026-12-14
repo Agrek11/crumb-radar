@@ -282,6 +282,22 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings["max_retry_issues_per_run"], 10)
         self.assertEqual(settings["max_retry_runs"], 3)
 
+    def test_new_issue_cap_defaults_to_twenty(self):
+        path = self.write_config("repositories: []\n")
+        self.assertEqual(
+            score.load_config(path)["scoring"]["max_new_issues_per_run"], 20
+        )
+
+    def test_new_issue_cap_is_loaded_and_can_be_unlimited(self):
+        path = self.write_config(
+            "repositories: []\n"
+            "scoring:\n"
+            "  max_new_issues_per_run: 0\n"
+        )
+        self.assertEqual(
+            score.load_config(path)["scoring"]["max_new_issues_per_run"], 0
+        )
+
     def test_retry_settings_are_loaded(self):
         path = self.write_config(
             "repositories: []\n"
@@ -327,6 +343,32 @@ class ConfigTests(unittest.TestCase):
         path = self.write_config("repositories:\n  - repo: bad/name/format\n")
         with self.assertRaisesRegex(ValueError, "owner/name"):
             scan.load_config(path)
+
+
+class NewIssueCapTests(unittest.TestCase):
+    def make_issues(self, counts):
+        issues = []
+        for repo, count in counts.items():
+            for number in range(1, count + 1):
+                issues.append(
+                    make_issue(issue_id=f"{repo}#{number}", repo=repo, number=number)
+                )
+        return issues
+
+    def test_cap_empty_or_unlimited_returns_input(self):
+        issues = self.make_issues({"a/one": 3})
+        self.assertEqual(score.cap_new_issues(issues, 0), issues)
+        self.assertEqual(score.cap_new_issues(issues, 10), issues)
+
+    def test_cap_round_robins_across_repositories(self):
+        issues = self.make_issues({"a/one": 4, "b/two": 4, "c/three": 2})
+        capped = score.cap_new_issues(issues, 5)
+        self.assertEqual(len(capped), 5)
+        counts = {}
+        for issue in capped:
+            counts[issue["repo"]] = counts.get(issue["repo"], 0) + 1
+        self.assertEqual(counts, {"a/one": 2, "b/two": 2, "c/three": 1})
+        self.assertEqual(len({issue["issue_id"] for issue in capped}), 5)
 
 
 class RetryCandidateTests(unittest.TestCase):
@@ -524,6 +566,37 @@ class ScoreCliTests(unittest.TestCase):
         )
         retried = next(record for record in results if record["issue_id"] == pending_id)
         self.assertEqual(retried["status"], "scored")
+
+    def test_new_issue_cap_limits_scored_results(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        issues = []
+        for repo in ("a/one", "b/two", "c/three"):
+            for number in range(1, 10):
+                issues.append(
+                    make_issue(issue_id=f"{repo}#{number}", repo=repo, number=number)
+                )
+        discovery = root / "discovery.json"
+        discovery.write_text(json.dumps({"eligible_new_issues": issues}))
+        config = root / "repos.yaml"
+        config.write_text("repositories: []\n", encoding="utf-8")
+        output = root / "scores.json"
+
+        argv = [
+            "score.py", "--provider", "fake",
+            "--input", str(discovery), "--output", str(output),
+            "--config", str(config),
+        ]
+        with patch.object(sys, "argv", argv), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = score.main()
+
+        self.assertEqual(code, 0)
+        results = json.loads(output.read_text())["results"]
+        self.assertEqual(len(results), 20)
+        self.assertEqual(len({record["repo"] for record in results}), 3)
+        self.assertEqual(len({record["issue_id"] for record in results}), 20)
 
     def test_check_fails_fast_without_api_key(self):
         directory = tempfile.TemporaryDirectory()

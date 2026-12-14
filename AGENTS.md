@@ -45,6 +45,7 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Deterministic filters decide eligibility; classifier and LLM scores are advisory annotations.
 - Fail open on provider errors; never drop an issue because a model failed.
 - Failed scores are retried on later runs from refreshed bodies, bounded by `scoring.max_retry_runs` and `scoring.max_retry_issues_per_run`.
+- New scoring is capped per run by `scoring.max_new_issues_per_run` (default 20); overflow stays in state for later retries.
 - Total score is computed in code (`3.5B + 2.5A + 2W + 2M`), never trusted from the model.
 - Do not commit `build/` output, `state.json`, `docs/data.json`, or `docs/state.json`.
 - State is pipeline memory; `data.json` is the dashboard view. Both regenerated each run.

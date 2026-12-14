@@ -36,6 +36,9 @@ scoring:
     base_url: https://api.openai.com/v1
     max_body_chars: 6000
     timeout_seconds: 60
+  # Hard cap on newly discovered issues scored per run (0 = unlimited).
+  # Overflow stays unscored in state and is picked up by retries on later runs.
+  max_new_issues_per_run: 20
   # Retry issues whose earlier scoring failed. Bodies come from the next
   # discovery refresh, so no extra GitHub calls are needed.
   max_retry_issues_per_run: 10

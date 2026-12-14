@@ -45,6 +45,11 @@ def load_config(path: Path) -> dict[str, Any]:
         "enabled": bool(settings.get("enabled", False)),
         "provider": settings.get("provider"),
         "options": options,
+        "max_new_issues_per_run": _non_negative_int(
+            settings.get("max_new_issues_per_run"),
+            "scoring.max_new_issues_per_run",
+            default=20,
+        ),
         "max_retry_issues_per_run": _non_negative_int(
             settings.get("max_retry_issues_per_run"),
             "scoring.max_retry_issues_per_run",
@@ -156,6 +161,31 @@ def retry_candidates(
     return candidates
 
 
+def cap_new_issues(
+    issues: list[dict[str, Any]], limit: int
+) -> list[dict[str, Any]]:
+    """Cap new scoring fairly across repositories so one repo cannot dominate."""
+    if limit <= 0 or len(issues) <= limit:
+        return issues
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for issue in issues:
+        if isinstance(issue, dict):
+            buckets.setdefault(str(issue.get("repo")), []).append(issue)
+    selected: list[dict[str, Any]] = []
+    while len(selected) < limit:
+        progressed = False
+        for bucket in buckets.values():
+            if not bucket:
+                continue
+            selected.append(bucket.pop(0))
+            progressed = True
+            if len(selected) >= limit:
+                break
+        if not progressed:
+            break
+    return selected
+
+
 def preflight(config: dict[str, Any], provider: str | None, model: str | None) -> int:
     """Fail fast when scoring is configured but cannot possibly work."""
     if not config["repository_count"]:
@@ -234,6 +264,11 @@ def main() -> int:
             raise ValueError("Discovery input has no 'eligible_new_issues' list")
         if args.limit is not None:
             issues = issues[:max(args.limit, 0)]
+        deferred = 0
+        cap = settings["max_new_issues_per_run"]
+        if cap > 0 and len(issues) > cap:
+            deferred = len(issues) - cap
+            issues = cap_new_issues(issues, cap)
 
         state_records = load_state_records(args.existing_state)
         retries = retry_candidates(
@@ -273,14 +308,16 @@ def main() -> int:
             "notes": [
                 "Scores are advisory; deterministic eligibility is unchanged.",
                 "Only newly discovered eligible issues and pending retries are scored.",
+                "New issues are capped by scoring.max_new_issues_per_run; overflow is deferred.",
                 "Unchanged scored issues are reused from the existing scores file.",
                 "Failed scoring is recorded as status 'error' and never drops an issue.",
                 "Failed issues are retried on later runs up to scoring.max_retry_runs.",
             ],
         })
         print(
-            f"Completed: {len(results)} candidates ({len(retries)} retries), "
-            f"{surfaced} surfaced, {errors} errors. Output: {args.output}"
+            f"Completed: {len(results)} candidates ({len(retries)} retries, "
+            f"{deferred} deferred), {surfaced} surfaced, {errors} errors. "
+            f"Output: {args.output}"
         )
         return 0
     except (ScoringError, ValueError, OSError, json.JSONDecodeError) as exc:
