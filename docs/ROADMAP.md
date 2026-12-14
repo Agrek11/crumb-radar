@@ -11,7 +11,7 @@
 | 3 | LLM scoring | Weighted 4-dimension rubric, strict JSON output, evidence-based scoring, effort tiers, GPU requirement and red flags | Merged |
 | 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | Merged |
 | 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | Merged |
-| 6 | Scoring resilience | Preflight checks, pending-score retries per run, honest awaiting-score metric | In review |
+| 6 | Scoring resilience | Preflight checks, pending-score retries per run, honest awaiting-score metric | Merged |
 
 ## Phase details
 

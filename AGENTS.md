@@ -5,7 +5,7 @@ Daily radar for overlooked, high-impact AI-infrastructure issues worth contribut
 ## Current state
 
 - Phases 1–5 are merged on `main` (discovery, filters, lifecycle refresh, optional classifier, scoring, consolidation, dashboard, Pages deployment).
-- Phase 6 lives on `feature/phase-6-scoring-resilience`: scoring preflight, bounded pending-score retries, awaiting-score metric.
+- Phase 6 is merged: scoring preflight, bounded pending-score retries, awaiting-score metric.
 - The dashboard deploys to `https://agrek11.github.io/crumb-radar/` from the Actions artifact; `docs/state.json` is published as the state restore fallback.
 - `config/repos.yaml` watchlist is intentionally empty until exact `owner/name` slugs for the seven target repos are confirmed. Repo entries may carry a `description` used as scoring context.
 
