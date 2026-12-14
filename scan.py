@@ -292,14 +292,92 @@ def exclusion_reasons(issue: dict[str, Any]) -> list[str]:
     return reasons
 
 
-def _ensure_complete_metadata(raw: dict[str, Any], repo: str) -> None:
-    """Refuse to decide eligibility from truncated nested connections."""
-    for field in CONNECTION_FIELDS:
-        if (raw.get(field) or {}).get("pageInfo", {}).get("hasNextPage"):
+CONNECTION_PAGE_QUERIES = {
+    "closedByPullRequestsReferences": """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      closedByPullRequestsReferences(first: 100, after: $cursor) {
+        nodes { number url state mergedAt }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+""",
+    "timelineItems": """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(first: 100, after: $cursor,
+        itemTypes: [CROSS_REFERENCED_EVENT]) {
+        nodes {
+          ... on CrossReferencedEvent {
+            willCloseTarget
+            source { ... on PullRequest { number url state mergedAt } }
+          }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+""",
+}
+
+
+def _complete_connection(
+    token: str,
+    repo: str,
+    number: int,
+    field: str,
+    connection: dict[str, Any],
+) -> dict[str, Any]:
+    """Follow pagination for nested connections that can exceed 100 entries."""
+    query = CONNECTION_PAGE_QUERIES[field]
+    owner, name = repo.split("/", 1)
+    nodes = list(connection.get("nodes") or [])
+    page = connection.get("pageInfo") or {}
+    while page.get("hasNextPage"):
+        cursor = page.get("endCursor")
+        if not cursor:
             raise GitHubAPIError(
-                f"Issue #{raw['number']} in {repo} has more than 100 {field} entries; "
-                "refusing incomplete issue metadata"
+                f"GitHub returned hasNextPage without a cursor for {field} "
+                f"on {repo}#{number}"
             )
+        data = graphql(token, query, {
+            "owner": owner, "name": name, "number": number, "cursor": cursor,
+        })
+        issue = (data.get("repository") or {}).get("issue")
+        if issue is None:
+            raise GitHubAPIError(f"Issue not found while paginating {repo}#{number}")
+        page_connection = issue.get(field) or {}
+        nodes.extend(page_connection.get("nodes") or [])
+        page = page_connection.get("pageInfo") or {}
+    return {
+        **connection,
+        "nodes": nodes,
+        "pageInfo": {"hasNextPage": False, "endCursor": page.get("endCursor")},
+    }
+
+
+def _ensure_complete_metadata(
+    token: str, raw: dict[str, Any], repo: str
+) -> None:
+    """Complete paginated nested connections so eligibility sees every entry."""
+    for field in CONNECTION_FIELDS:
+        connection = raw.get(field) or {}
+        if not connection.get("pageInfo", {}).get("hasNextPage"):
+            continue
+        if field in CONNECTION_PAGE_QUERIES:
+            raw[field] = _complete_connection(
+                token, repo, raw["number"], field, connection
+            )
+            continue
+        raise GitHubAPIError(
+            f"Issue #{raw['number']} in {repo} has more than 100 {field} entries; "
+            "refusing incomplete issue metadata"
+        )
 
 
 def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dict[str, Any]]:
@@ -316,7 +394,7 @@ def discover_issues(token: str, repo: str, mode: str, now: datetime) -> list[dic
             raise GitHubAPIError(f"Repository not accessible or not found: {repo}")
         connection = repository["issues"]
         for raw in connection["nodes"]:
-            _ensure_complete_metadata(raw, repo)
+            _ensure_complete_metadata(token, raw, repo)
             item = issue_record(repo, raw, now)
             if mode == "recent":
                 created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
@@ -384,7 +462,7 @@ def refresh_existing_issues(
                         {**previous, "state": "not_found", "missing_from_github": True}
                     )
                     continue
-                _ensure_complete_metadata(current, repo)
+                _ensure_complete_metadata(token, current, repo)
                 item = issue_record(repo, current, now)
                 item["missing_from_github"] = False
                 item["lifecycle_exclusion_reasons"] = exclusion_reasons(item)

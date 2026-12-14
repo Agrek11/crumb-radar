@@ -116,6 +116,72 @@ class GraphQLRetryTests(unittest.TestCase):
         sleep.assert_not_called()
 
 
+class NestedConnectionPaginationTests(unittest.TestCase):
+    @staticmethod
+    def cross_reference(number, state="OPEN", merged=False, will_close=False):
+        return {
+            "willCloseTarget": will_close,
+            "source": {
+                "number": number,
+                "url": f"https://github.com/acme/project/pull/{number}",
+                "state": state,
+                "mergedAt": "2026-02-01T00:00:00Z" if merged else None,
+            },
+        }
+
+    def test_truncated_timeline_is_paginated(self):
+        raw = raw_issue()
+        raw["timelineItems"] = {
+            "nodes": [self.cross_reference(1)],
+            "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+        }
+        payload = {"repository": {"issue": {"timelineItems": {
+            "nodes": [self.cross_reference(2, merged=True, will_close=True)],
+            "pageInfo": {"hasNextPage": False, "endCursor": "cursor-2"},
+        }}}}
+        with patch("scan.graphql", return_value=payload) as gql:
+            scan._ensure_complete_metadata("token", raw, "acme/project")
+
+        self.assertEqual(gql.call_count, 1)
+        self.assertEqual(gql.call_args.args[2]["cursor"], "cursor-1")
+        timeline = raw["timelineItems"]
+        self.assertFalse(timeline["pageInfo"]["hasNextPage"])
+        self.assertEqual([node["source"]["number"] for node in timeline["nodes"]], [1, 2])
+        linked = scan.linked_pull_requests(raw)
+        self.assertEqual({pr["number"] for pr in linked}, {1, 2})
+        self.assertTrue(any(pr["merged"] and pr["will_close_target"] for pr in linked))
+
+    def test_truncated_closing_references_are_paginated(self):
+        raw = raw_issue()
+        raw["closedByPullRequestsReferences"] = {
+            "nodes": [{"number": 3, "url": "u3", "state": "MERGED",
+                       "mergedAt": "2026-01-02T00:00:00Z"}],
+            "pageInfo": {"hasNextPage": True, "endCursor": "cursor-3"},
+        }
+        payload = {"repository": {"issue": {"closedByPullRequestsReferences": {
+            "nodes": [{"number": 4, "url": "u4", "state": "OPEN", "mergedAt": None}],
+            "pageInfo": {"hasNextPage": False, "endCursor": "cursor-4"},
+        }}}}
+        with patch("scan.graphql", return_value=payload):
+            scan._ensure_complete_metadata("token", raw, "acme/project")
+
+        connection = raw["closedByPullRequestsReferences"]
+        self.assertEqual([node["number"] for node in connection["nodes"]], [3, 4])
+        self.assertFalse(connection["pageInfo"]["hasNextPage"])
+
+    def test_other_truncated_connections_still_fail(self):
+        raw = raw_issue()
+        raw["labels"] = {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "x"}}
+        with self.assertRaisesRegex(scan.GitHubAPIError, "more than 100 labels"):
+            scan._ensure_complete_metadata("token", raw, "acme/project")
+
+    def test_missing_cursor_fails_clearly(self):
+        raw = raw_issue()
+        raw["timelineItems"] = {"nodes": [], "pageInfo": {"hasNextPage": True}}
+        with self.assertRaisesRegex(scan.GitHubAPIError, "without a cursor"):
+            scan._ensure_complete_metadata("token", raw, "acme/project")
+
+
 class ExistingIssueRefreshTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 12, tzinfo=timezone.utc)
