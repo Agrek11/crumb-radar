@@ -24,6 +24,7 @@ HIGH_COMMENT_COUNT = 15
 SHORT_BODY_LENGTH = 150
 MAX_ATTEMPTS = 4
 MAX_BACKOFF_SECONDS = 60.0
+REQUEST_INTERVAL_SECONDS = 0.6
 RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 RETRYABLE_GRAPHQL_ERRORS = frozenset({"RATE_LIMITED", "SECONDARY_RATE_LIMIT"})
 REFRESH_BATCH_SIZE = 20
@@ -103,11 +104,28 @@ def _retry_delay(attempt: int, headers: Any = None) -> float:
     return min(2.0 ** attempt, MAX_BACKOFF_SECONDS)
 
 
+_last_request_at = 0.0
+
+
+def _pace() -> None:
+    """Keep GitHub requests below secondary-rate-limit bursts."""
+    global _last_request_at
+    if REQUEST_INTERVAL_SECONDS <= 0:
+        return
+    now = time.monotonic()
+    if _last_request_at:
+        wait = REQUEST_INTERVAL_SECONDS - (now - _last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+    _last_request_at = time.monotonic()
+
+
 def graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
     """Run a GraphQL call, retrying transient GitHub failures with backoff."""
     last_error = "unknown error"
     for attempt in range(MAX_ATTEMPTS):
         final_attempt = attempt == MAX_ATTEMPTS - 1
+        _pace()
         request = urllib.request.Request(
             GRAPHQL_URL,
             data=json.dumps({"query": query, "variables": variables}).encode(),
@@ -120,10 +138,14 @@ def graphql(token: str, query: str, variables: dict[str, Any]) -> dict[str, Any]
                 headers = response.headers
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
-            if exc.code not in RETRYABLE_HTTP_STATUS or final_attempt:
+            secondary = exc.code == 403 and "rate limit" in detail.lower()
+            if (exc.code not in RETRYABLE_HTTP_STATUS and not secondary) or final_attempt:
                 raise GitHubAPIError(f"GitHub HTTP {exc.code}: {detail}") from exc
             last_error = f"GitHub HTTP {exc.code}: {detail}"
-            time.sleep(_retry_delay(attempt, exc.headers))
+            delay = _retry_delay(attempt, exc.headers)
+            if secondary:
+                delay = max(delay, 30.0)
+            time.sleep(delay)
             continue
         except (urllib.error.URLError, TimeoutError) as exc:
             if final_attempt:

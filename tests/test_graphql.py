@@ -7,6 +7,10 @@ from unittest.mock import patch
 
 import scan
 
+# Keep the request pacer out of unit-test timing while preserving its production
+# behavior for the two dedicated pacing assertions below.
+scan.REQUEST_INTERVAL_SECONDS = 0
+
 
 def raw_issue(number=42, **overrides):
     data = {
@@ -73,6 +77,28 @@ class RetryDelayTests(unittest.TestCase):
         self.assertEqual(scan._retry_delay(1, {"Retry-After": "soon"}), 2.0)
 
 
+class PacingTests(unittest.TestCase):
+    def tearDown(self):
+        scan.REQUEST_INTERVAL_SECONDS = 0
+        scan._last_request_at = 0.0
+
+    def test_pacer_waits_between_requests(self):
+        scan.REQUEST_INTERVAL_SECONDS = 1.0
+        scan._last_request_at = 100.0
+        with patch("scan.time.monotonic", side_effect=[100.2, 100.2]), \
+             patch("scan.time.sleep") as sleep:
+            scan._pace()
+        sleep.assert_called_once()
+        self.assertAlmostEqual(sleep.call_args.args[0], 0.8)
+
+    def test_pacer_does_not_wait_on_first_request(self):
+        scan.REQUEST_INTERVAL_SECONDS = 1.0
+        scan._last_request_at = 0.0
+        with patch("scan.time.sleep") as sleep:
+            scan._pace()
+        sleep.assert_not_called()
+
+
 class GraphQLRetryTests(unittest.TestCase):
     def test_retries_transient_http_error_then_succeeds(self):
         responses = [http_error(503), FakeResponse({"data": {"ok": True}})]
@@ -95,6 +121,14 @@ class GraphQLRetryTests(unittest.TestCase):
         with patch("urllib.request.urlopen", side_effect=responses), \
              patch("scan.time.sleep"):
             self.assertEqual(scan.graphql("token", "query", {}), {"ok": True})
+
+    def test_retries_secondary_rate_limit_http_403(self):
+        body = b'{"message": "You have exceeded a secondary rate limit."}'
+        responses = [http_error(403, body), FakeResponse({"data": {"ok": True}})]
+        with patch("urllib.request.urlopen", side_effect=responses), \
+             patch("scan.time.sleep") as sleep:
+            self.assertEqual(scan.graphql("token", "query", {}), {"ok": True})
+        self.assertGreaterEqual(sleep.call_args.args[0], 30.0)
 
     def test_does_not_retry_permanent_graphql_error(self):
         denied = {"errors": [{"type": "NOT_FOUND", "message": "no such repo"}]}
