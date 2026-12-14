@@ -128,6 +128,65 @@ class ScoringValidationTests(unittest.TestCase):
         draft["war_dogs"]["evidence"] = ["INTERMITTENT   cache accounting bug"]
         self.assertEqual(build(draft=draft).war_dogs.score, 7)
 
+    def test_evidence_trims_added_terminal_punctuation(self):
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = ["Intermittent cache accounting bug."]
+        result = build(draft=draft)
+        self.assertEqual(result.war_dogs.evidence,
+                         ("Intermittent cache accounting bug",))
+
+    def test_evidence_ellipsis_keeps_longest_verbatim_fragment(self):
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "Under load ... memory is never reclaimed"
+        ]
+        result = build(draft=draft)
+        self.assertEqual(result.war_dogs.evidence,
+                         ("memory is never reclaimed",))
+
+    def test_evidence_ignores_inline_code_formatting(self):
+        body = ("`enqueue_io_context` returns `-ECANCELED` when the 4096-slot "
+                "ring is full (spdk.cpp:962).")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "enqueue_io_context returns -ECANCELED when the 4096-slot ring is full"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertEqual(result.war_dogs.evidence, (
+            "enqueue_io_context` returns `-ECANCELED` when the 4096-slot ring is full",
+        ))
+
+    def test_evidence_ignores_link_markdown(self):
+        body = ("Could the community provide guidance on integrating vLLM's "
+                "[preload feature](https://docs.vllm.ai/features/preload/) with "
+                "InferenceService?")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "integrating vLLM's preload feature with InferenceService"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertIn("[preload feature](https://docs.vllm.ai/features/preload/)",
+                      result.war_dogs.evidence[0])
+
+    def test_evidence_ignores_table_and_emphasis_markdown(self):
+        body = ("| **Drafts so far** | #5140 (flow-control clock), "
+                "#5249 (host in the context: clock and deadlines). |")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "Drafts so far: #5140 (flow-control clock), #5249"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertTrue(result.war_dogs.evidence[0].startswith("Drafts so far"))
+
+    def test_evidence_still_rejects_paraphrase(self):
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = ["Memory leaks happen under heavy traffic"]
+        with self.assertRaisesRegex(ScoringError, "evidence quote not found"):
+            build(draft=draft)
+
     def test_red_flags_must_be_a_list(self):
         with self.assertRaisesRegex(ScoringError, "red_flags"):
             build(draft=make_draft(red_flags="nope"))
@@ -393,6 +452,22 @@ class RetryCandidateTests(unittest.TestCase):
             {"refreshed_existing_issues": refreshed}, state, max_runs=3, limit=10
         )
         self.assertEqual([item["issue_id"] for item in candidates], ["acme/project#1"])
+
+    def test_failed_scores_are_retried_before_never_scored_issues(self):
+        refreshed = [
+            make_issue(issue_id="acme/project#1", number=1),
+            make_issue(issue_id="acme/project#2", number=2),
+        ]
+        state = [
+            {"issue_id": "acme/project#1", "status": "open", "scoring_status": None},
+            {"issue_id": "acme/project#2", "status": "open",
+             "scoring_status": "error", "scoring_attempts": 1},
+        ]
+        candidates = score.retry_candidates(
+            {"refreshed_existing_issues": refreshed}, state, max_runs=3, limit=1
+        )
+        self.assertEqual([item["issue_id"] for item in candidates],
+                         ["acme/project#2"])
 
     def test_retry_limit_caps_candidates(self):
         refreshed = [

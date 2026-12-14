@@ -1,6 +1,7 @@
 """Validate model scoring drafts and turn them into trusted results."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from scoring.base import (
@@ -27,6 +28,105 @@ def _normalize(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+_ELLIPSIS = re.compile(r"\s*(?:\.{3,}|…)\s*")
+_EDGE_PUNCTUATION = " \t\r\n.,;:!?…\"'`()[]{}<>"
+_MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_SEARCH_SKIP = frozenset("*`|~:;,._")
+
+
+def _visible_with_positions(text: str) -> tuple[str, list[int]]:
+    """Drop link targets while keeping every other character's source offset."""
+    visible: list[str] = []
+    positions: list[int] = []
+    index = 0
+    while index < len(text):
+        link = _MARKDOWN_LINK.match(text, index)
+        if link:
+            for offset in range(link.start(1), link.end(1)):
+                visible.append(text[offset])
+                positions.append(offset)
+            index = link.end()
+            continue
+        visible.append(text[index])
+        positions.append(index)
+        index += 1
+    return "".join(visible), positions
+
+
+def _searchable(text: str) -> str:
+    """Canonical form that ignores case, whitespace, markdown and punctuation."""
+    visible, _ = _visible_with_positions(text)
+    chars: list[str] = []
+    pending_space = False
+    for char in visible:
+        if char.isspace():
+            pending_space = bool(chars)
+            continue
+        if char in _SEARCH_SKIP:
+            continue
+        if pending_space:
+            chars.append(" ")
+            pending_space = False
+        chars.append(char.lower())
+    return "".join(chars)
+
+
+def _normalized_with_positions(text: str) -> tuple[str, list[int]]:
+    """Canonicalize text while tracking original character offsets."""
+    visible, visible_positions = _visible_with_positions(text)
+    chars: list[str] = []
+    positions: list[int] = []
+    pending_space = None
+    for index, char in enumerate(visible):
+        if char.isspace():
+            if chars and pending_space is None:
+                pending_space = visible_positions[index]
+            continue
+        if char in _SEARCH_SKIP:
+            continue
+        if pending_space is not None:
+            chars.append(" ")
+            positions.append(pending_space)
+            pending_space = None
+        chars.append(char.lower())
+        positions.append(visible_positions[index])
+    return "".join(chars), positions
+
+
+def _source_quote(source: str, quote: str) -> str | None:
+    """Return the exact source slice for a model quote, repairing safe defects.
+
+    Models commonly add terminal punctuation, elide text with an ellipsis, or
+    drop markdown formatting. Accept those cases only by returning text that
+    really occurs in the issue.
+    """
+    normalized, positions = _normalized_with_positions(source)
+
+    def locate(candidate: str) -> str | None:
+        needle = _searchable(candidate).strip(_EDGE_PUNCTUATION)
+        if not needle:
+            return None
+        start = normalized.find(needle)
+        if start < 0:
+            return None
+        end = start + len(needle) - 1
+        return source[positions[start]:positions[end] + 1]
+
+    exact = locate(quote)
+    if exact is not None:
+        return exact
+
+    fragments = [part for part in _ELLIPSIS.split(quote) if part.strip()]
+    repaired = [locate(part) for part in fragments]
+    repaired = [
+        part for part in repaired
+        if part is not None and len(_normalize(part)) >= 12
+    ]
+    if not repaired:
+        return None
+    return max(repaired, key=lambda part: len(_normalize(part)))
+
+
 def _text(value: Any, label: str, max_chars: int) -> str:
     if not isinstance(value, str):
         raise ScoringError(f"{label} must be a string")
@@ -38,14 +138,14 @@ def _text(value: Any, label: str, max_chars: int) -> str:
     return cleaned
 
 
-def _issue_text(issue: dict[str, Any]) -> str:
+def _issue_source(issue: dict[str, Any]) -> str:
     parts = [str(issue.get("title") or ""), str(issue.get("body") or "")]
     parts.extend(str(label) for label in issue.get("labels") or [])
-    return _normalize("\n".join(parts))
+    return "\n".join(parts)
 
 
 def _dimension(
-    draft: dict[str, Any], name: str, issue_text: str
+    draft: dict[str, Any], name: str, issue_source: str
 ) -> DimensionScore:
     entry = draft.get(name)
     if not isinstance(entry, dict):
@@ -63,11 +163,12 @@ def _dimension(
     evidence = []
     for item in raw_evidence[:MAX_EVIDENCE_ITEMS]:
         quote = _text(item, f"{name}.evidence", MAX_EVIDENCE_CHARS)
-        if _normalize(quote) not in issue_text:
+        resolved = _source_quote(issue_source, quote)
+        if resolved is None:
             raise ScoringError(
                 f"{name}.evidence quote not found in the issue text: {quote[:80]!r}"
             )
-        evidence.append(quote)
+        evidence.append(resolved)
 
     return DimensionScore(score=score, rationale=rationale, evidence=tuple(evidence))
 
@@ -104,9 +205,9 @@ def build_score_result(
     except (TypeError, ValueError) as exc:
         raise ScoringError(f"issue number must be an integer: {exc}") from exc
 
-    issue_text = _issue_text(issue)
+    issue_source = _issue_source(issue)
     dimensions = {
-        name: _dimension(draft, name, issue_text) for name in DIMENSIONS
+        name: _dimension(draft, name, issue_source) for name in DIMENSIONS
     }
 
     effort = draft.get("effort")

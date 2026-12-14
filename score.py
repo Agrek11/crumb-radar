@@ -156,9 +156,13 @@ def retry_candidates(
             continue
         candidates.append(issue)
         seen.add(issue_id)
-        if len(candidates) >= limit:
-            break
-    return candidates
+    candidates.sort(
+        key=lambda item: (
+            known[item["issue_id"]].get("scoring_status") != "error",
+            str(item["issue_id"]),
+        )
+    )
+    return candidates[:limit]
 
 
 def cap_new_issues(
