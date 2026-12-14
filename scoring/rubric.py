@@ -56,6 +56,8 @@ Rules:
   title, body, or labels. Never invent or paraphrase quotes.
 - Copy exact, contiguous text. Do not add punctuation, use ellipses (...), or join
   separate passages. If you shorten a quote, cut it at a clean word boundary.
+- Quote one passage at a time. Do not join list items, skip code-fence lines, or
+  splice separate sentences together.
 - If the issue lacks information, say so in the rationale and lower the affected score.
 - Do not reward popularity, novelty, or difficulty.
 - Respond with exactly one JSON object and nothing else.

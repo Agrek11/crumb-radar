@@ -55,4 +55,4 @@ scoring:
   # Retry issues whose earlier scoring failed. Bodies come from the next
   # discovery refresh, so no extra GitHub calls are needed.
   max_retry_issues_per_run: 10
-  max_retry_runs: 3
+  max_retry_runs: 5

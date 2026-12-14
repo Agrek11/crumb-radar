@@ -181,6 +181,19 @@ class ScoringValidationTests(unittest.TestCase):
         result = build(issue=issue, draft=draft)
         self.assertTrue(result.war_dogs.evidence[0].startswith("Drafts so far"))
 
+    def test_evidence_ignores_code_fences_and_list_bullets(self):
+        body = ("The execution fails with:\n\n```text\nKeyError: 'outputs'\n```\n\n"
+                "Setup:\n\n- publisher → local SFU → subscriber\n")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "The execution fails with: KeyError: 'outputs'",
+            "Setup: publisher → local SFU → subscriber",
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertEqual(len(result.war_dogs.evidence), 2)
+        self.assertIn("```text", result.war_dogs.evidence[0])
+
     def test_evidence_still_rejects_paraphrase(self):
         draft = make_draft()
         draft["war_dogs"]["evidence"] = ["Memory leaks happen under heavy traffic"]

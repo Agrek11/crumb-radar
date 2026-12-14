@@ -91,13 +91,13 @@ Near-misses stay in state with `surfaced: false` but do not appear on the dashbo
 
 ### Cost control
 
-New scoring is capped at **20 issues per run** by default. Issues beyond the cap remain in state and move through the retry queue on later runs, so a busy backfill day cannot produce an unbounded model bill. The cap is applied fairly across repositories: candidates are selected round-robin instead of letting the first repo consume the whole budget.
+New scoring is capped at **20 issues per run** by default. Issues beyond the cap remain in state and are picked up on later runs, so a busy backfill day cannot produce an unbounded model bill. Already-scored issues do not consume the cap, and failed scores are retried first. The cap is applied fairly across repositories: candidates are selected round-robin instead of letting the first repo consume the whole budget.
 
 ```yaml
 scoring:
   max_new_issues_per_run: 20   # 0 = unlimited
   max_retry_issues_per_run: 10
-  max_retry_runs: 3
+  max_retry_runs: 5
 ```
 
 ### State and lifecycle
@@ -116,7 +116,7 @@ In CI, state is restored from the Actions cache (`state-` prefix), then from the
 
 - **Preflight:** when the watchlist is non-empty, `score.py --check` validates config, key, and endpoint reachability before discovery. Failures abort early instead of publishing an empty dashboard.
 - **Fail open:** a provider error never drops an issue. Failed scores are stored and retried on later runs.
-- **Bounded retries:** 10 pending issues per run, 3 runs total, configurable. Failed scores are retried before never-scored backlog.
+- **Bounded retries:** 10 pending issues per run, 5 runs total, configurable. Failed scores are retried before never-scored backlog.
 - **Spend cap:** at most 20 new issues are scored per run by default; overflow waits for later runs.
 - **Honest dashboard:** an **Awaiting score** metric is visible when scoring is behind.
 
@@ -170,7 +170,7 @@ scoring:
     timeout_seconds: 60
   max_new_issues_per_run: 20
   max_retry_issues_per_run: 10
-  max_retry_runs: 3
+  max_retry_runs: 5
 ```
 
 The watchlist ships empty on purpose. An empty list is a safe no-op, so the scheduled workflow never scans provisional repositories.

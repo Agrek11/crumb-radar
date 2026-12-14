@@ -31,15 +31,20 @@ def _normalize(text: str) -> str:
 _ELLIPSIS = re.compile(r"\s*(?:\.{3,}|…)\s*")
 _EDGE_PUNCTUATION = " \t\r\n.,;:!?…\"'`()[]{}<>"
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
-_SEARCH_SKIP = frozenset("*`|~:;,._")
+_MARKDOWN_FENCE = re.compile(r"^[ \t]*```[^\n]*(?:\n|$)", re.MULTILINE)
+_SEARCH_SKIP = frozenset("*`|~:;,._-")
 
 
 def _visible_with_positions(text: str) -> tuple[str, list[int]]:
-    """Drop link targets while keeping every other character's source offset."""
+    """Drop link targets and code-fence lines while keeping source offsets."""
     visible: list[str] = []
     positions: list[int] = []
     index = 0
     while index < len(text):
+        fence = _MARKDOWN_FENCE.match(text, index)
+        if fence:
+            index = fence.end()
+            continue
         link = _MARKDOWN_LINK.match(text, index)
         if link:
             for offset in range(link.start(1), link.end(1)):
