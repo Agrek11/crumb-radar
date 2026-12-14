@@ -142,10 +142,40 @@ Behavior:
 
 Deployment: the workflow copies `state.json` to `docs/state.json`, uploads `docs/` as the Pages artifact and deploys it with `actions/deploy-pages`. Generated files (`state.json`, `docs/data.json`, `docs/state.json`) stay gitignored. Pages is enabled with **Settings → Pages → Source: GitHub Actions**, and each scan deploys the latest build to `https://agrek11.github.io/crumb-radar/`.
 
+### Phase 6: scoring resilience
+
+Scoring is the only step that can block the pipeline, so it now fails loudly and recovers quietly:
+
+- **Preflight** (`python score.py --check`): when the watchlist is non-empty, the workflow validates the provider config, key presence and `GET /models` reachability before discovery. A missing key, rejected credentials or unreachable endpoint aborts the run with a clear message instead of deploying an empty dashboard. A `404/405` from `/models` is accepted because not every gateway exposes it.
+- **Pending retries**: open issues whose earlier scoring failed are retried on later runs using the fresh issue bodies already fetched during lifecycle refresh. Defaults: 10 retries per run, 3 runs total (`scoring.max_retry_issues_per_run`, `scoring.max_retry_runs`). Exhausted issues stay in state but never surface.
+- **Honest dashboard**: the overview shows an **Awaiting score** count, so failed scoring is visible rather than silent.
+- Failed scoring still never drops an issue and never overwrites a previous good score.
+
+The `--check` flag is harmless when the watchlist is empty:
+
+```bash
+python score.py --check
+```
+
+#### Free / low-cost scoring
+
+The adapter is OpenAI-compatible, so a free OpenRouter model works by changing only configuration:
+
+```yaml
+scoring:
+  enabled: true
+  provider: openai_compatible
+  options:
+    model: google/gemma-4-31b-it:free
+    base_url: https://openrouter.ai/api/v1
+```
+
+Free models are rate-limited and less consistent than paid models; strict validation plus the retry queue handles occasional bad responses, but for a daily production run a cheap paid model (`gpt-4.1-mini`) is more predictable. Gemini's OpenAI-compatible endpoint is another low-cost option.
+
 ### Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-CI runs the unit tests on every push to `main` and on pull requests that touch the scanner, classifiers, config, docs, tests, or dependency files. Scheduled and manually dispatched runs additionally execute discovery, consolidate state and deploy the dashboard to GitHub Pages. The optional classifier SDK is installed only when `TYPESAFE_API_KEY` is configured.
+CI runs the unit tests on every push to `main` and on pull requests that touch the scanner, classifiers, config, docs, tests, or dependency files. Scheduled and manually dispatched runs preflight the scoring provider, execute discovery, consolidate state and deploy the dashboard to GitHub Pages. The optional classifier SDK is installed only when `TYPESAFE_API_KEY` is configured.

@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from scoring import create_scorer
+from scoring import ScoringError, create_scorer
 from scoring.pipeline import score_issues
 from scoring.rubric import RUBRIC_VERSION
 
@@ -45,6 +45,14 @@ def load_config(path: Path) -> dict[str, Any]:
         "enabled": bool(settings.get("enabled", False)),
         "provider": settings.get("provider"),
         "options": options,
+        "max_retry_issues_per_run": _non_negative_int(
+            settings.get("max_retry_issues_per_run"),
+            "scoring.max_retry_issues_per_run",
+            default=10,
+        ),
+        "max_retry_runs": _non_negative_int(
+            settings.get("max_retry_runs"), "scoring.max_retry_runs", default=3
+        ),
     }
     if scoring["enabled"] and (
         not isinstance(scoring["provider"], str) or not scoring["provider"]
@@ -53,14 +61,27 @@ def load_config(path: Path) -> dict[str, Any]:
 
     descriptions: dict[str, str] = {}
     repositories = config.get("repositories") or []
-    if isinstance(repositories, list):
-        for entry in repositories:
-            if not isinstance(entry, dict):
-                continue
-            name, description = entry.get("repo"), entry.get("description")
-            if isinstance(name, str) and isinstance(description, str) and description.strip():
-                descriptions[name] = description.strip()
-    return {"scoring": scoring, "descriptions": descriptions}
+    if not isinstance(repositories, list):
+        raise ValueError("config/repos.yaml must contain a 'repositories' list")
+    for entry in repositories:
+        if not isinstance(entry, dict):
+            continue
+        name, description = entry.get("repo"), entry.get("description")
+        if isinstance(name, str) and isinstance(description, str) and description.strip():
+            descriptions[name] = description.strip()
+    return {
+        "scoring": scoring,
+        "descriptions": descriptions,
+        "repository_count": len(repositories),
+    }
+
+
+def _non_negative_int(value: Any, name: str, *, default: int) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value
 
 
 def load_existing_scores(path: Path | None) -> list[dict[str, Any]]:
@@ -73,17 +94,21 @@ def load_existing_scores(path: Path | None) -> list[dict[str, Any]]:
     return results
 
 
-def load_state_scores(path: Path | None) -> list[dict[str, Any]]:
-    """Reuse previously scored issues from the Phase 4 state file."""
+def load_state_records(path: Path | None) -> list[dict[str, Any]]:
     if path is None or not path.is_file():
         return []
     loaded = json.loads(path.read_text(encoding="utf-8"))
     issues = loaded.get("issues") if isinstance(loaded, dict) else loaded
     if not isinstance(issues, list):
         raise ValueError("State file must contain an 'issues' list")
+    return [item for item in issues if isinstance(item, dict) and item.get("issue_id")]
+
+
+def load_state_scores(path: Path | None) -> list[dict[str, Any]]:
+    """Reuse previously scored issues from the Phase 4 state file."""
     records = []
-    for item in issues:
-        if not isinstance(item, dict) or item.get("scoring_status") != "scored":
+    for item in load_state_records(path):
+        if item.get("scoring_status") != "scored":
             continue
         if not isinstance(item.get("scores"), dict):
             continue
@@ -92,6 +117,64 @@ def load_state_scores(path: Path | None) -> list[dict[str, Any]]:
         record["status"] = "scored"
         records.append(record)
     return records
+
+
+def retry_candidates(
+    discovery: dict[str, Any],
+    state_records: list[dict[str, Any]],
+    *,
+    max_runs: int,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Existing open issues whose prior scoring failed, with fresh issue bodies."""
+    if max_runs <= 0 or limit <= 0:
+        return []
+    known = {str(item["issue_id"]): item for item in state_records}
+    candidates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for issue in discovery.get("refreshed_existing_issues") or []:
+        if not isinstance(issue, dict) or not issue.get("issue_id"):
+            continue
+        issue_id = str(issue["issue_id"])
+        record = known.get(issue_id)
+        if record is None or issue_id in seen:
+            continue
+        if record.get("scoring_status") == "scored":
+            continue
+        if int(record.get("scoring_attempts") or 0) >= max_runs:
+            continue
+        if str(issue.get("state") or "open").lower() != "open":
+            continue
+        if issue.get("lifecycle_exclusion_reasons"):
+            continue
+        if not isinstance(issue.get("body"), str) or not issue["body"].strip():
+            continue
+        candidates.append(issue)
+        seen.add(issue_id)
+        if len(candidates) >= limit:
+            break
+    return candidates
+
+
+def preflight(config: dict[str, Any], provider: str | None, model: str | None) -> int:
+    """Fail fast when scoring is configured but cannot possibly work."""
+    if not config["repository_count"]:
+        print("Scoring preflight skipped: watchlist is empty.")
+        return 0
+    if not provider:
+        raise ValueError(
+            "Repositories are configured but scoring is disabled; "
+            "set scoring.enabled: true or pass --provider."
+        )
+    options = dict(config["scoring"].get("options") or {})
+    if model:
+        options["model"] = model
+    scorer = create_scorer(provider, options)
+    checker = getattr(scorer, "check", None)
+    if callable(checker):
+        checker()
+    print(f"Scoring preflight passed: {scorer.provider} / {scorer.model}")
+    return 0
 
 
 def merge_cached_scores(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -118,12 +201,19 @@ def main() -> int:
     parser.add_argument("--provider", default=None)
     parser.add_argument("--model", default=None)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate scoring configuration and endpoint reachability, then exit.",
+    )
     args = parser.parse_args()
 
     try:
         config = load_config(args.config)
         settings = config["scoring"]
         provider = args.provider or (settings.get("provider") if settings.get("enabled") else None)
+        if args.check:
+            return preflight(config, provider, args.model)
         if not provider:
             print(
                 "Scoring is disabled; set scoring.enabled: true in config/repos.yaml "
@@ -144,6 +234,17 @@ def main() -> int:
             raise ValueError("Discovery input has no 'eligible_new_issues' list")
         if args.limit is not None:
             issues = issues[:max(args.limit, 0)]
+
+        state_records = load_state_records(args.existing_state)
+        retries = retry_candidates(
+            discovery,
+            state_records,
+            max_runs=settings["max_retry_runs"],
+            limit=settings["max_retry_issues_per_run"],
+        )
+        new_ids = {str(issue.get("issue_id")) for issue in issues if isinstance(issue, dict)}
+        retries = [issue for issue in retries if str(issue.get("issue_id")) not in new_ids]
+        issues = issues + retries
 
         existing_path = args.existing_scores
         if existing_path is None and args.output.is_file():
@@ -171,17 +272,18 @@ def main() -> int:
             "results": results,
             "notes": [
                 "Scores are advisory; deterministic eligibility is unchanged.",
-                "Only newly discovered eligible issues are scored.",
-                "Unchanged issues are reused from the existing scores file.",
+                "Only newly discovered eligible issues and pending retries are scored.",
+                "Unchanged scored issues are reused from the existing scores file.",
                 "Failed scoring is recorded as status 'error' and never drops an issue.",
+                "Failed issues are retried on later runs up to scoring.max_retry_runs.",
             ],
         })
         print(
-            f"Completed: {len(results)} candidates, {surfaced} surfaced, "
-            f"{errors} errors. Output: {args.output}"
+            f"Completed: {len(results)} candidates ({len(retries)} retries), "
+            f"{surfaced} surfaced, {errors} errors. Output: {args.output}"
         )
         return 0
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+    except (ScoringError, ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

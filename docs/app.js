@@ -287,6 +287,8 @@ function renderOverview(data) {
   $("qualified").textContent = String(issues.length).padStart(2, "0");
   $("repos").textContent = String(repos.size).padStart(2, "0");
   $("fresh").textContent = String(fresh).padStart(2, "0");
+  $("pending").textContent = String(data.pending || 0).padStart(2, "0");
+  $("pending").classList.toggle("warn", Number(data.pending) > 0);
   $("lastScan").textContent = shortDateTime(data.generated_at);
 }
 

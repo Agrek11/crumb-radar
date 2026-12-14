@@ -107,7 +107,10 @@ def _close_clock(record: dict[str, Any], now_iso: str) -> None:
 
 
 def _apply_refresh(
-    records: dict[str, dict[str, Any]], refreshed: list[Any], now_iso: str
+    records: dict[str, dict[str, Any]],
+    refreshed: list[Any],
+    scores_by_id: dict[str, dict[str, Any]],
+    now_iso: str,
 ) -> None:
     for issue in refreshed:
         if not isinstance(issue, dict) or not issue.get("issue_id"):
@@ -125,6 +128,9 @@ def _apply_refresh(
             record["closed_at"] = issue.get("closed_at") or record.get("closed_at") or now_iso
         else:
             _close_clock(record, now_iso)
+        scored = scores_by_id.get(issue_id)
+        if isinstance(scored, dict):
+            _attach_score(record, scored)
         records[issue_id] = record
 
 
@@ -132,12 +138,14 @@ def _attach_score(record: dict[str, Any], scored: dict[str, Any]) -> None:
     if scored.get("status") != "scored" or not isinstance(scored.get("scores"), dict):
         record["scoring_status"] = "error"
         record["scoring_error"] = scored.get("error")
+        record["scoring_attempts"] = int(record.get("scoring_attempts") or 0) + 1
         return
     for key in SCORE_FIELDS:
         record[key] = scored.get(key)
     record["scoring_status"] = "scored"
     record["last_scored_at"] = scored.get("scored_at")
     record.pop("scoring_error", None)
+    record.pop("scoring_attempts", None)
 
 
 def _apply_new(
@@ -236,10 +244,16 @@ def build_dashboard(records: dict[str, dict[str, Any]], now: datetime) -> dict[s
         if record.get("surfaced") or record.get("status") in TERMINAL_STATUSES
     ]
     visible.sort(key=_sort_key)
+    pending = sum(
+        1
+        for record in records.values()
+        if record.get("status") == "open" and record.get("scoring_status") != "scored"
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": now.isoformat(),
         "count": len(visible),
+        "pending": pending,
         "issues": visible,
     }
 
@@ -264,7 +278,12 @@ def consolidate(
         if isinstance(result, dict) and result.get("issue_id"):
             scores_by_id[str(result["issue_id"])] = result
 
-    _apply_refresh(records, discovery.get("refreshed_existing_issues") or [], now_iso)
+    _apply_refresh(
+        records,
+        discovery.get("refreshed_existing_issues") or [],
+        scores_by_id,
+        now_iso,
+    )
     _apply_new(records, discovery.get("eligible_new_issues") or [], scores_by_id, now_iso)
     _apply_exclusions(records, discovery.get("excluded_issues") or [], now_iso)
 

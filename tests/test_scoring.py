@@ -1,18 +1,21 @@
 import io
 import json
+import os
 import sys
-from contextlib import redirect_stderr, redirect_stdout
 import tempfile
 import unittest
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import scan
 import score
 from scoring.base import ScoringError, extract_json_object, issue_fingerprint
 from scoring.fake import FakeIssueScorer
 from scoring.pipeline import score_issues
+from scoring.providers.openai_compatible import OpenAICompatibleScorer
 from scoring.validation import build_score_result
 
 FIXED_NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -273,6 +276,32 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings["provider"], "fake")
         self.assertEqual(settings["options"]["model"], "fake-2")
 
+    def test_retry_settings_default_to_small_limits(self):
+        path = self.write_config("repositories: []\n")
+        settings = score.load_config(path)["scoring"]
+        self.assertEqual(settings["max_retry_issues_per_run"], 10)
+        self.assertEqual(settings["max_retry_runs"], 3)
+
+    def test_retry_settings_are_loaded(self):
+        path = self.write_config(
+            "repositories: []\n"
+            "scoring:\n"
+            "  max_retry_issues_per_run: 4\n"
+            "  max_retry_runs: 0\n"
+        )
+        settings = score.load_config(path)["scoring"]
+        self.assertEqual(settings["max_retry_issues_per_run"], 4)
+        self.assertEqual(settings["max_retry_runs"], 0)
+
+    def test_negative_retry_setting_is_rejected(self):
+        path = self.write_config(
+            "repositories: []\n"
+            "scoring:\n"
+            "  max_retry_runs: -1\n"
+        )
+        with self.assertRaisesRegex(ValueError, "max_retry_runs"):
+            score.load_config(path)
+
     def test_repo_descriptions_are_loaded(self):
         path = self.write_config(
             "repositories:\n"
@@ -300,6 +329,128 @@ class ConfigTests(unittest.TestCase):
             scan.load_config(path)
 
 
+class RetryCandidateTests(unittest.TestCase):
+    def test_only_open_failed_issues_below_attempt_cap_are_retried(self):
+        refreshed = [
+            make_issue(issue_id="acme/project#1", number=1),
+            make_issue(issue_id="acme/project#2", number=2),
+            make_issue(issue_id="acme/project#3", number=3),
+            make_issue(issue_id="acme/project#4", number=4, state="closed"),
+            make_issue(issue_id="acme/project#5", number=5, body=""),
+        ]
+        state = [
+            {"issue_id": "acme/project#1", "status": "open", "scoring_status": "error",
+             "scoring_attempts": 1},
+            {"issue_id": "acme/project#2", "status": "open", "scoring_status": "scored"},
+            {"issue_id": "acme/project#3", "status": "open", "scoring_status": "error",
+             "scoring_attempts": 3},
+            {"issue_id": "acme/project#4", "status": "closed", "scoring_status": "error"},
+            {"issue_id": "acme/project#5", "status": "open", "scoring_status": None},
+        ]
+        candidates = score.retry_candidates(
+            {"refreshed_existing_issues": refreshed}, state, max_runs=3, limit=10
+        )
+        self.assertEqual([item["issue_id"] for item in candidates], ["acme/project#1"])
+
+    def test_retry_limit_caps_candidates(self):
+        refreshed = [
+            make_issue(issue_id=f"acme/project#{index}", number=index)
+            for index in range(1, 6)
+        ]
+        state = [
+            {"issue_id": f"acme/project#{index}", "status": "open",
+             "scoring_status": "error", "scoring_attempts": 1}
+            for index in range(1, 6)
+        ]
+        candidates = score.retry_candidates(
+            {"refreshed_existing_issues": refreshed}, state, max_runs=3, limit=2
+        )
+        self.assertEqual(len(candidates), 2)
+
+
+class PreflightTests(unittest.TestCase):
+    class StubScorer:
+        provider = "stub"
+        model = "stub-1"
+
+        def __init__(self):
+            self.checked = False
+
+        def check(self):
+            self.checked = True
+
+    def preflight(self, repository_count, provider="stub"):
+        config = {
+            "repository_count": repository_count,
+            "scoring": {"options": {}},
+        }
+        with redirect_stdout(io.StringIO()):
+            return score.preflight(config, provider, None)
+
+    def test_empty_watchlist_skips_scoring_checks(self):
+        with patch.object(score, "create_scorer") as create:
+            self.assertEqual(self.preflight(0), 0)
+        create.assert_not_called()
+
+    def test_checker_is_called_when_watchlist_is_configured(self):
+        stub = self.StubScorer()
+        with patch.object(score, "create_scorer", return_value=stub):
+            self.assertEqual(self.preflight(2), 0)
+        self.assertTrue(stub.checked)
+
+    def test_configured_watchlist_requires_a_provider(self):
+        with self.assertRaisesRegex(ValueError, "scoring is disabled"):
+            self.preflight(2, provider=None)
+
+
+class ProviderCheckTests(unittest.TestCase):
+    def make_scorer(self):
+        with patch.dict(os.environ, {"CRUMB_SCORER_API_KEY": "test-key"}):
+            return OpenAICompatibleScorer(model="test-model")
+
+    def test_check_accepts_reachable_endpoint(self):
+        scorer = self.make_scorer()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b"{}"
+        with patch(
+            "scoring.providers.openai_compatible.urllib.request.urlopen",
+            return_value=response,
+        ):
+            scorer.check()
+
+    def test_check_allows_missing_models_endpoint(self):
+        scorer = self.make_scorer()
+        error = urllib.error.HTTPError(
+            "https://api.test/v1/models", 404, "not found", {}, None
+        )
+        with patch(
+            "scoring.providers.openai_compatible.urllib.request.urlopen",
+            side_effect=error,
+        ):
+            scorer.check()
+
+    def test_check_rejects_rejected_credentials(self):
+        scorer = self.make_scorer()
+        error = urllib.error.HTTPError(
+            "https://api.test/v1/models", 401, "unauthorized", {}, None
+        )
+        with patch(
+            "scoring.providers.openai_compatible.urllib.request.urlopen",
+            side_effect=error,
+        ), self.assertRaisesRegex(ScoringError, "credentials were rejected"):
+            scorer.check()
+
+    def test_check_rejects_unreachable_endpoint(self):
+        scorer = self.make_scorer()
+        error = urllib.error.URLError("dns lookup failed")
+        with patch(
+            "scoring.providers.openai_compatible.urllib.request.urlopen",
+            side_effect=error,
+        ), self.assertRaisesRegex(ScoringError, "unreachable"):
+            scorer.check()
+
+
 class ScoreCliTests(unittest.TestCase):
     def test_end_to_end_with_fake_provider(self):
         directory = tempfile.TemporaryDirectory()
@@ -325,6 +476,81 @@ class ScoreCliTests(unittest.TestCase):
         self.assertEqual(payload["scorer"]["provider"], "fake")
         self.assertEqual(len(payload["results"]), 1)
         self.assertEqual(payload["results"][0]["status"], "scored")
+
+    def test_pending_issue_is_retried_from_state(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        pending_id = "acme/project#9"
+        discovery = root / "discovery.json"
+        discovery.write_text(json.dumps({
+            "eligible_new_issues": [make_issue()],
+            "refreshed_existing_issues": [
+                make_issue(issue_id=pending_id, number=9, title="Pending issue")
+            ],
+        }))
+        state = root / "state.json"
+        state.write_text(json.dumps({
+            "schema_version": 1,
+            "issues": [{
+                "issue_id": pending_id,
+                "repo": "acme/project",
+                "number": 9,
+                "title": "Pending issue",
+                "url": "https://github.com/acme/project/issues/9",
+                "status": "open",
+                "scoring_status": "error",
+                "scoring_attempts": 1,
+            }],
+        }))
+        config = root / "repos.yaml"
+        config.write_text("repositories: []\n", encoding="utf-8")
+        output = root / "scores.json"
+
+        argv = [
+            "score.py", "--provider", "fake",
+            "--input", str(discovery), "--output", str(output),
+            "--config", str(config), "--existing-state", str(state),
+        ]
+        with patch.object(sys, "argv", argv), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = score.main()
+
+        self.assertEqual(code, 0)
+        results = json.loads(output.read_text())["results"]
+        self.assertEqual(
+            {record["issue_id"] for record in results},
+            {make_issue()["issue_id"], pending_id},
+        )
+        retried = next(record for record in results if record["issue_id"] == pending_id)
+        self.assertEqual(retried["status"], "scored")
+
+    def test_check_fails_fast_without_api_key(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = Path(directory.name) / "repos.yaml"
+        config.write_text(
+            "repositories:\n"
+            "  - acme/project\n"
+            "scoring:\n"
+            "  enabled: true\n"
+            "  provider: openai_compatible\n"
+            "  options:\n"
+            "    model: gpt-4.1-mini\n",
+            encoding="utf-8",
+        )
+        stderr = io.StringIO()
+        argv = [
+            "score.py", "--check",
+            "--config", str(config), "--provider", "openai_compatible",
+        ]
+        with patch.dict(os.environ, {"CRUMB_SCORER_API_KEY": ""}), \
+             patch.object(sys, "argv", argv), \
+             redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+            code = score.main()
+
+        self.assertEqual(code, 1)
+        self.assertIn("CRUMB_SCORER_API_KEY", stderr.getvalue())
 
 
 if __name__ == "__main__":

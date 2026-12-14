@@ -11,6 +11,7 @@
 | 3 | LLM scoring | Weighted 4-dimension rubric, strict JSON output, evidence-based scoring, effort tiers, GPU requirement and red flags | Merged |
 | 4 | Consolidation & data pipeline | Combine newly scored candidates with existing issues, refresh lifecycle state, retain closed issues for 7 days, generate `docs/data.json` | Merged |
 | 5 | Dashboard | Static HTML/CSS/JS dashboard showing ranked issues, scores, effort, repo, status and explanations | Merged |
+| 6 | Scoring resilience | Preflight checks, pending-score retries per run, honest awaiting-score metric | In review |
 
 ## Phase details
 
@@ -56,6 +57,12 @@ Score each candidate on four dimensions:
 - Score color tiers and an expandable panel with the full score breakdown and explanations.
 - Repository links, lifecycle status, GPU flag and last-seen time.
 - Reads generated `docs/data.json`; deployed to GitHub Pages from the Actions artifact.
+
+### Phase 6 — Scoring resilience
+- Preflight scoring config, key presence and endpoint reachability before discovery.
+- Retry failed scores on later runs from refreshed issue bodies (bounded per run and total).
+- Surface an "awaiting score" count on the dashboard.
+- Never surface unscored issues or overwrite a good score with an error.
 
 ## Final architecture
 
