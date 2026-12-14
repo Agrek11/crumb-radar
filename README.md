@@ -85,6 +85,8 @@ Each score also records:
 - `why_crumb`, `needs_gpu` (independent of effort), `gpu_notes`, and `red_flags`;
 - per-dimension rationale and verbatim evidence from the issue.
 
+Evidence is checked against the source text. Harmless model formatting drift — added punctuation, a dropped inline-code marker, or an ellipsis — is repaired to an exact source slice; paraphrases are still rejected.
+
 Near-misses stay in state with `surfaced: false` but do not appear on the dashboard.
 
 ### Cost control
@@ -114,7 +116,7 @@ In CI, state is restored from the Actions cache (`state-` prefix), then from the
 
 - **Preflight:** when the watchlist is non-empty, `score.py --check` validates config, key, and endpoint reachability before discovery. Failures abort early instead of publishing an empty dashboard.
 - **Fail open:** a provider error never drops an issue. Failed scores are stored and retried on later runs.
-- **Bounded retries:** 10 pending issues per run, 3 runs total, configurable.
+- **Bounded retries:** 10 pending issues per run, 3 runs total, configurable. Failed scores are retried before never-scored backlog.
 - **Spend cap:** at most 20 new issues are scored per run by default; overflow waits for later runs.
 - **Honest dashboard:** an **Awaiting score** metric is visible when scoring is behind.
 

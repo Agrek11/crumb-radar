@@ -44,7 +44,8 @@ Optional classifier: `pip install -r requirements-classifier.txt` and set `TYPES
 - Keep provider SDKs optional and lazily imported.
 - Deterministic filters decide eligibility; classifier and LLM scores are advisory annotations.
 - Fail open on provider errors; never drop an issue because a model failed.
-- Failed scores are retried on later runs from refreshed bodies, bounded by `scoring.max_retry_runs` and `scoring.max_retry_issues_per_run`.
+- Evidence quotes are resolved to exact source slices; punctuation, dropped markdown, and ellipsis drift are repaired, paraphrases are rejected.
+- Failed scores are retried on later runs from refreshed bodies, bounded by `scoring.max_retry_runs` and `scoring.max_retry_issues_per_run`, and prioritized ahead of never-scored backlog.
 - New scoring is capped per run by `scoring.max_new_issues_per_run` (default 20); overflow stays in state for later retries.
 - Total score is computed in code (`3.5B + 2.5A + 2W + 2M`), never trusted from the model.
 - Do not commit `build/` output, `state.json`, `docs/data.json`, or `docs/state.json`.
