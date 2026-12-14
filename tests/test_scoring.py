@@ -221,6 +221,36 @@ class ScoringValidationTests(unittest.TestCase):
         result = build(issue=issue, draft=draft)
         self.assertIn("1. Is the fork affected", result.war_dogs.evidence[0])
 
+    def test_evidence_ignores_html_tags(self):
+        body = ("<details><summary>The output of <code>python collect_env.py"
+                "</code></summary>\n\nmore\n</details>")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "The output of python collect_env.py"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertIn("The output of", result.war_dogs.evidence[0])
+
+    def test_evidence_inside_parentheses_still_matches(self):
+        body = "PPO on a T4 (torch 2.14.1, ~44M parameters, minibatch 150) was slow."
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "torch 2.14.1, ~44M parameters, minibatch 150"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertEqual(result.war_dogs.evidence,
+                         ("torch 2.14.1, ~44M parameters, minibatch 150",))
+
+    def test_long_evidence_is_trimmed_instead_of_rejected(self):
+        body = "word " * 200
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [body]
+        result = build(issue=issue, draft=draft)
+        self.assertLessEqual(len(result.war_dogs.evidence[0]), 400)
+
     def test_evidence_still_rejects_paraphrase(self):
         draft = make_draft()
         draft["war_dogs"]["evidence"] = ["Memory leaks happen under heavy traffic"]

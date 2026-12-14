@@ -33,13 +33,20 @@ _EDGE_PUNCTUATION = " \t\r\n.,;:!?…\"'`()[]{}<>"
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MARKDOWN_FENCE = re.compile(r"^[ \t]*```[^\n]*(?:\n|$)", re.MULTILINE)
 _MARKDOWN_LIST_NUMBER = re.compile(r"^[ \t]*\d+[.)][ \t]+", re.MULTILINE)
-_INLINE_NUMBER = re.compile(r"\d+[.)][ \t]+")
+_INLINE_NUMBER = re.compile(r"\d+\.[ \t]+")
 _MARKDOWN_PARENTHETICAL = re.compile(r"\([^()\n]*\)")
+_HTML_TAG = re.compile(
+    r"</?(?:details|summary|code|pre|br|p|a|b|i|em|strong|ul|ol|li|img|div|"
+    r"span|table|thead|tbody|tr|td|th|blockquote|h[1-6])(?:\s[^>]*)?>",
+    re.IGNORECASE,
+)
 _SEARCH_SKIP = frozenset("*`|~:;,._->[]()\\")
 
 
-def _visible_with_positions(text: str) -> tuple[str, list[int]]:
-    """Drop link targets, fences, list markers and asides while keeping offsets."""
+def _visible_with_positions(
+    text: str, strip_asides: bool = False
+) -> tuple[str, list[int]]:
+    """Drop markdown scaffolding while keeping original character offsets."""
     visible: list[str] = []
     positions: list[int] = []
     index = 0
@@ -56,6 +63,10 @@ def _visible_with_positions(text: str) -> tuple[str, list[int]]:
         if marker:
             index = marker.end()
             continue
+        tag = _HTML_TAG.match(text, index)
+        if tag:
+            index = tag.end()
+            continue
         link = _MARKDOWN_LINK.match(text, index)
         if link:
             for offset in range(link.start(1), link.end(1)):
@@ -63,19 +74,20 @@ def _visible_with_positions(text: str) -> tuple[str, list[int]]:
                 positions.append(offset)
             index = link.end()
             continue
-        aside = _MARKDOWN_PARENTHETICAL.match(text, index)
-        if aside:
-            index = aside.end()
-            continue
+        if strip_asides:
+            aside = _MARKDOWN_PARENTHETICAL.match(text, index)
+            if aside:
+                index = aside.end()
+                continue
         visible.append(text[index])
         positions.append(index)
         index += 1
     return "".join(visible), positions
 
 
-def _searchable(text: str) -> str:
+def _searchable(text: str, strip_asides: bool = False) -> str:
     """Canonical form that ignores case, whitespace, markdown and punctuation."""
-    visible, _ = _visible_with_positions(text)
+    visible, _ = _visible_with_positions(text, strip_asides)
     chars: list[str] = []
     pending_space = False
     for char in visible:
@@ -91,9 +103,11 @@ def _searchable(text: str) -> str:
     return "".join(chars)
 
 
-def _normalized_with_positions(text: str) -> tuple[str, list[int]]:
+def _normalized_with_positions(
+    text: str, strip_asides: bool = False
+) -> tuple[str, list[int]]:
     """Canonicalize text while tracking original character offsets."""
-    visible, visible_positions = _visible_with_positions(text)
+    visible, visible_positions = _visible_with_positions(text, strip_asides)
     chars: list[str] = []
     positions: list[int] = []
     pending_space = None
@@ -116,21 +130,26 @@ def _normalized_with_positions(text: str) -> tuple[str, list[int]]:
 def _source_quote(source: str, quote: str) -> str | None:
     """Return the exact source slice for a model quote, repairing safe defects.
 
-    Models commonly add terminal punctuation, elide text with an ellipsis, or
-    drop markdown formatting. Accept those cases only by returning text that
+    Models commonly add terminal punctuation, elide text with an ellipsis, drop
+    markdown, or join passages. Accept those cases only by returning text that
     really occurs in the issue.
     """
-    normalized, positions = _normalized_with_positions(source)
+    contexts = [
+        (*_normalized_with_positions(source, False), False),
+        (*_normalized_with_positions(source, True), True),
+    ]
 
     def locate(candidate: str) -> str | None:
-        needle = _searchable(candidate).strip(_EDGE_PUNCTUATION)
-        if not needle:
-            return None
-        start = normalized.find(needle)
-        if start < 0:
-            return None
-        end = start + len(needle) - 1
-        return source[positions[start]:positions[end] + 1]
+        for normalized, positions, strip_asides in contexts:
+            needle = _searchable(candidate, strip_asides).strip(_EDGE_PUNCTUATION)
+            if not needle:
+                continue
+            start = normalized.find(needle)
+            if start < 0:
+                continue
+            end = start + len(needle) - 1
+            return source[positions[start]:positions[end] + 1]
+        return None
 
     exact = locate(quote)
     if exact is not None:
@@ -167,6 +186,15 @@ def _text(value: Any, label: str, max_chars: int) -> str:
     return cleaned
 
 
+def _evidence_text(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise ScoringError(f"{label} must be a string")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ScoringError(f"{label} must not be empty")
+    return cleaned[:MAX_EVIDENCE_CHARS].rstrip()
+
+
 def _issue_source(issue: dict[str, Any]) -> str:
     parts = [str(issue.get("title") or ""), str(issue.get("body") or "")]
     parts.extend(str(label) for label in issue.get("labels") or [])
@@ -191,7 +219,7 @@ def _dimension(
         raise ScoringError(f"'{name}.evidence' must be a non-empty list")
     evidence = []
     for item in raw_evidence[:MAX_EVIDENCE_ITEMS]:
-        quote = _text(item, f"{name}.evidence", MAX_EVIDENCE_CHARS)
+        quote = _evidence_text(item, f"{name}.evidence")
         resolved = _source_quote(issue_source, quote)
         if resolved is None:
             raise ScoringError(
