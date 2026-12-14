@@ -1,16 +1,29 @@
 # CrumbRadar repository watchlist
-# TODO: Select and confirm the final repository list before enabling discovery.
-# Keep this list empty until that decision is made; an accidental run must not
-# silently scan the provisional repositories from the project notes.
-#
-# Entries are either a plain "owner/name" string or a mapping with an optional
-# description used as context by the Phase 3 scorer:
-#
-# repositories:
-#   - owner/name
-#   - repo: owner/other
-#     description: One line on what the project does and why it matters.
-repositories: []
+# Confirmed target repositories. Entries are either a plain "owner/name" string
+# or a mapping with an optional description used as context by the scorer.
+repositories:
+  - repo: vllm-project/vllm
+    description: High-throughput, memory-efficient LLM inference and serving engine.
+  - repo: LMCache/LMCache
+    description: KV cache layer for faster LLM inference and serving.
+  - repo: llm-d/llm-d-router
+    description: Intelligent request routing entry point for distributed inference.
+  - repo: llm-d/llm-d-kv-cache
+    description: Distributed KV cache scheduling and offloading libraries.
+  - repo: livekit/agents
+    description: Framework for building realtime voice and multimodal AI agents.
+  - repo: pipecat-ai/pipecat
+    description: Open source framework for voice agents and realtime AI applications.
+  - repo: pipecat-ai/smart-turn
+    description: Turn-detection model for conversational voice agents.
+  - repo: temporalio/temporal
+    description: Durable execution and workflow orchestration service.
+  - repo: ray-project/ray
+    description: Distributed compute engine for ML and Python workloads.
+  - repo: kserve/kserve
+    description: Kubernetes-native model serving and inference platform.
+  - repo: livekit/livekit
+    description: Realtime media server for LiveKit voice and video.
 
 # Optional semantic noise annotation after deterministic hard filters.
 # Disabled by default. Add another provider by implementing/registering an adapter.
@@ -20,8 +33,8 @@ classification:
   options:
     model: jev-latest
 
-# Optional LLM scoring for eligible issues (Phase 3).
-# Disabled by default; run with --provider fake or openai_compatible to try it.
+# LLM scoring for eligible issues.
+# Use --provider fake for a no-network dry run, or openai_compatible for real scoring.
 # Default model: gpt-4.1-mini (good JSON compliance, low cost).
 # Alternatives: any OpenAI-compatible endpoint, e.g.
 #   Gemini 2.5 Flash: base_url https://generativelanguage.googleapis.com/v1beta/openai/
