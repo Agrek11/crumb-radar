@@ -32,11 +32,13 @@ _ELLIPSIS = re.compile(r"\s*(?:\.{3,}|…)\s*")
 _EDGE_PUNCTUATION = " \t\r\n.,;:!?…\"'`()[]{}<>"
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MARKDOWN_FENCE = re.compile(r"^[ \t]*```[^\n]*(?:\n|$)", re.MULTILINE)
-_SEARCH_SKIP = frozenset("*`|~:;,._-")
+_MARKDOWN_LIST_NUMBER = re.compile(r"^[ \t]*\d+[.)][ \t]+", re.MULTILINE)
+_MARKDOWN_PARENTHETICAL = re.compile(r"\([^()\n]*\)")
+_SEARCH_SKIP = frozenset("*`|~:;,._->[]()\\")
 
 
 def _visible_with_positions(text: str) -> tuple[str, list[int]]:
-    """Drop link targets and code-fence lines while keeping source offsets."""
+    """Drop link targets, fences, list markers and asides while keeping offsets."""
     visible: list[str] = []
     positions: list[int] = []
     index = 0
@@ -45,12 +47,20 @@ def _visible_with_positions(text: str) -> tuple[str, list[int]]:
         if fence:
             index = fence.end()
             continue
+        marker = _MARKDOWN_LIST_NUMBER.match(text, index)
+        if marker:
+            index = marker.end()
+            continue
         link = _MARKDOWN_LINK.match(text, index)
         if link:
             for offset in range(link.start(1), link.end(1)):
                 visible.append(text[offset])
                 positions.append(offset)
             index = link.end()
+            continue
+        aside = _MARKDOWN_PARENTHETICAL.match(text, index)
+        if aside:
+            index = aside.end()
             continue
         visible.append(text[index])
         positions.append(index)
@@ -127,9 +137,18 @@ def _source_quote(source: str, quote: str) -> str | None:
         part for part in repaired
         if part is not None and len(_normalize(part)) >= 12
     ]
-    if not repaired:
-        return None
-    return max(repaired, key=lambda part: len(_normalize(part)))
+    if repaired:
+        return max(repaired, key=lambda part: len(_normalize(part)))
+
+    words = _searchable(quote).split()
+    for end in range(len(words) - 1, 0, -1):
+        prefix = " ".join(words[:end])
+        if len(prefix) < 24:
+            break
+        found = locate(prefix)
+        if found is not None:
+            return found
+    return None
 
 
 def _text(value: Any, label: str, max_chars: int) -> str:

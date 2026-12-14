@@ -194,6 +194,22 @@ class ScoringValidationTests(unittest.TestCase):
         self.assertEqual(len(result.war_dogs.evidence), 2)
         self.assertIn("```text", result.war_dogs.evidence[0])
 
+    def test_evidence_keeps_longest_verified_prefix_when_passages_are_joined(self):
+        body = ("Two things we hit:\n"
+                "- Capture axes should be listed largest first: smallest first grew it.\n"
+                "- Encoder graph memory is not subtracted from the KV cache budget.\n")
+        issue = make_issue(body=body)
+        draft = make_draft()
+        draft["war_dogs"]["evidence"] = [
+            "Two things we hit: Capture axes should be listed largest first, "
+            "Encoder graph memory is not subtracted"
+        ]
+        result = build(issue=issue, draft=draft)
+        self.assertEqual(
+            result.war_dogs.evidence,
+            ("Two things we hit:\n- Capture axes should be listed largest first",),
+        )
+
     def test_evidence_still_rejects_paraphrase(self):
         draft = make_draft()
         draft["war_dogs"]["evidence"] = ["Memory leaks happen under heavy traffic"]
